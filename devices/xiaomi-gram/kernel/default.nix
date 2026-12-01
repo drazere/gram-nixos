@@ -18,6 +18,12 @@ mobile-nixos.kernel-builder {
     hash = "sha256-xzWNvWg5S4nQRXPvJT8g/CArBzKtnnWbs+3trmPAX6s=";
   };
 
+  patches = [
+    # PM6150 charger: mainline qcom_smbx (+fixes) + SMB5 v4 + PM6150 data.
+    # See docs/charging.md. Module is blacklisted until bring-up is done.
+    ./patches/0001-power-supply-qcom-smbx-SMB5-and-PM6150.patch
+  ];
+
   # drm/msm generates headers with python
   nativeBuildInputs = [ buildPackages.python3 ];
 

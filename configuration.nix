@@ -21,6 +21,10 @@
   # NOTE: debug/dump-to-cache-task.rb crashes init (mruby spawn EINVAL on the
   # long multi-line script) - needs reworking before use.
 
+  # PM6150 charger driver (qcom_smbx SMB5 port): never auto-load until the
+  # supervised bring-up in docs/charging.md is done. Load by hand: modprobe qcom_pmi8998_charger
+  boot.blacklistedKernelModules = [ "qcom_pmi8998_charger" ];
+
   boot.kernelParams = [
     "console=tty0"
     "printk.devkmsg=on"

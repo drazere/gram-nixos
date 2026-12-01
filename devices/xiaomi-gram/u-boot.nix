@@ -39,6 +39,52 @@ let
 		try-power-role = "sink";
 		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)>;
 		op-sink-microwatt = <10000000>;'
+
+      # PM6150 SMB5 charger (driver: qcom_smbx + SMB5 v4 + PM6150, kernel
+      # patches/0001). Not in upstream DT. IRQs/ADC from downstream pm6150.dtsi:
+      # usbin-plugin = USBIN(0x13) #4, bat-ov = BATIF(0x12) #1,
+      # wdog-bark = MISC(0x16) #1, usbin-icl-change = USBIN(0x13) #7.
+      # Charge limits come from &battery: 4.40 V (design max, not Xiaomi's
+      # 4.48 V FFC) and a conservative 2.0 A fast-charge current.
+      substituteInPlace dts/upstream/src/arm64/qcom/sm7125-xiaomi-common.dtsi \
+        --replace-fail 'voltage-max-design-microvolt = <4400000>;' 'voltage-max-design-microvolt = <4400000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
+		constant-charge-current-max-microamp = <2000000>;'
+      cat >> dts/upstream/src/arm64/qcom/sm7125-xiaomi-common.dtsi <<'EOF'
+
+&pm6150_adc {
+	channel@7 {
+		reg = <ADC5_USB_IN_I>;
+		label = "usb_in_i_uv";
+		qcom,pre-scaling = <1 1>;
+	};
+
+	channel@8 {
+		reg = <ADC5_USB_IN_V_16>;
+		label = "usb_in_v_div_16";
+		qcom,pre-scaling = <1 16>;
+	};
+};
+
+&pm6150_lsid0 {
+	pm6150_charger: charger@1000 {
+		compatible = "qcom,pm6150-charger";
+		reg = <0x1000>;
+
+		interrupts = <0x0 0x13 0x4 IRQ_TYPE_EDGE_BOTH>,
+			     <0x0 0x12 0x1 IRQ_TYPE_EDGE_BOTH>,
+			     <0x0 0x16 0x1 IRQ_TYPE_EDGE_RISING>,
+			     <0x0 0x13 0x7 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "usb-plugin", "bat-ov", "wdog-bark", "usbin-icl-change";
+
+		io-channels = <&pm6150_adc ADC5_USB_IN_I>,
+			      <&pm6150_adc ADC5_USB_IN_V_16>;
+		io-channel-names = "usbin_i", "usbin_v";
+
+		monitored-battery = <&battery>;
+	};
+};
+EOF
     '' + lib.optionalString debug ''
       # Debug: console on USB CDC-ACM from the start, long autoboot delay, no auto-retry.
       substituteInPlace board/qualcomm/qcom-phone.env \
