@@ -1,13 +1,28 @@
 #!/usr/bin/env bash
-# Deploy the current config to the running phone over USB networking:
-#   1. build system (toplevel) + ESP on nixos-server
-#   2. copy missing store paths server -> phone (streamed through this laptop)
+# Deploy the current config to the running phone:
+#   1. build system (toplevel) + ESP on $REMOTE
+#   2. copy missing store paths to the phone
+#        default:   server -> this laptop -> phone (USB networking)
+#        --direct:  server -> phone over Tailscale (laptop not in the data path)
 #   3. set the system profile on the phone (stage-1 boots that profile)
 #   4. write the new ESP (kernel + stage-1) onto the phone's `cache` partition
 #   5. reboot (unless --no-reboot)
+#
+# Usage: deploy [--direct] [--no-reboot]
+# Env:   REMOTE     build server           (default: div-nix@nixos-server)
+#        PHONE      phone via USB          (default: root@172.16.42.1)
+#        PHONE_TS   phone via Tailscale    (default: root@100.68.158.66, used by --direct)
 set -euo pipefail
 REMOTE="${REMOTE:-div-nix@nixos-server}"
-PHONE="${PHONE:-root@172.16.42.1}"
+DIRECT=0; REBOOT=1
+for a in "$@"; do
+  case "$a" in
+    --direct) DIRECT=1 ;;
+    --no-reboot) REBOOT=0 ;;
+    *) echo "unknown option: $a" >&2; exit 2 ;;
+  esac
+done
+if [ $DIRECT = 1 ]; then PHONE="${PHONE_TS:-root@100.68.158.66}"; else PHONE="${PHONE:-root@172.16.42.1}"; fi
 export NIX_SSHOPTS="-C -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
 SSH="ssh $NIX_SSHOPTS $PHONE"
 cd "$(dirname "$0")/.."
@@ -19,8 +34,14 @@ if [ "${#OUTS[@]}" -ne 2 ]; then echo "!! build failed (see errors above); nothi
 TOP="${OUTS[0]}"; ESP="${OUTS[1]}"
 echo ">> toplevel: $TOP"; echo ">> esp:      $ESP"
 
-echo ">> copying closure to phone (server -> laptop -> phone)"
-nix copy --no-check-sigs --from "ssh-ng://$REMOTE" --to "ssh-ng://$PHONE" "$TOP" "$ESP"
+if [ $DIRECT = 1 ]; then
+  echo ">> copying closure to phone (server -> phone over Tailscale)"
+  # Runs on the server with its own key (keys/nixos-server.pub is authorized for root on the phone).
+  ssh "$REMOTE" "NIX_SSHOPTS='-o StrictHostKeyChecking=accept-new' nix copy --no-check-sigs --to 'ssh-ng://$PHONE' '$TOP' '$ESP'"
+else
+  echo ">> copying closure to phone (server -> laptop -> phone)"
+  nix copy --no-check-sigs --from "ssh-ng://$REMOTE" --to "ssh-ng://$PHONE" "$TOP" "$ESP"
+fi
 
 echo ">> activating profile"
 $SSH "nix-env -p /nix/var/nix/profiles/system --set '$TOP' && readlink /nix/var/nix/profiles/system"
@@ -31,6 +52,6 @@ $SSH "set -e; dev=\$(readlink -f /dev/disk/by-partlabel/cache); sz=\$(stat -c %s
       a=\$(sha256sum < '$ESP' | cut -c1-16); b=\$(head -c \$sz \$dev | sha256sum | cut -c1-16);
       echo \"esp \$a / written \$b\"; [ \"\$a\" = \"\$b\" ]"
 
-if [ "${1:-}" != "--no-reboot" ]; then
+if [ $REBOOT = 1 ]; then
   echo ">> rebooting phone"; $SSH "systemctl reboot" || true
 fi

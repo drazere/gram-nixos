@@ -14,7 +14,8 @@ in
     openssh.authorizedKeys.keyFiles = [ ./keys/divay.pub ];
   };
   # Same key for root while bringing the device up.
-  users.users.root.openssh.authorizedKeys.keyFiles = [ ./keys/divay.pub ];
+  # + the build server, so it can push builds straight to the phone (scripts/deploy-direct).
+  users.users.root.openssh.authorizedKeys.keyFiles = [ ./keys/divay.pub ./keys/nixos-server.pub ];
 
   services.xserver.desktopManager.phosh = {
     enable = true;

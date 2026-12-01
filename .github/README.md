@@ -274,7 +274,14 @@ and reachable at `172.16.42.1`:
 export REMOTE=you@your-build-server
 deploy               # build, copy, activate, write the new ESP, reboot
 deploy --no-reboot   # same, without rebooting
+deploy --direct      # server pushes straight to the phone over Tailscale (no USB needed)
 ```
+
+With `--direct`, the build server copies to the phone itself over
+[Tailscale](https://tailscale.com) (`PHONE_TS`, default the phone's tailnet IP),
+so the laptop is only used to evaluate the flake. One-time setup: enable
+Tailscale on the phone (`sudo tailscale up`) and put the build server's SSH
+public key in `keys/nixos-server.pub` (authorized for root on the phone).
 
 `scripts/deploy`:
 1. builds the system (`.#toplevel`) and the ESP (`.#esp`) on `$REMOTE`,
