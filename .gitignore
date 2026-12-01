@@ -9,3 +9,6 @@ local.nix
 # Misc
 *.swp
 devices/*/kernel/config.*.old
+
+# gram-nixos: local build outputs (scripts/rbuild)
+out/

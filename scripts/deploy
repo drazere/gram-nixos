@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Deploy the current config to the running phone over USB networking:
+#   1. build system (toplevel) + ESP on nixos-server
+#   2. copy missing store paths server -> phone (streamed through this laptop)
+#   3. set the system profile on the phone (stage-1 boots that profile)
+#   4. write the new ESP (kernel + stage-1) onto the phone's `cache` partition
+#   5. reboot (unless --no-reboot)
+set -euo pipefail
+REMOTE="${REMOTE:-div-nix@nixos-server}"
+PHONE="${PHONE:-root@172.16.42.1}"
+export NIX_SSHOPTS="-C -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+SSH="ssh $NIX_SSHOPTS $PHONE"
+cd "$(dirname "$0")/.."
+
+echo ">> building toplevel + esp on $REMOTE"
+mapfile -t OUTS < <(nix build .#toplevel .#esp --eval-store auto --store "ssh-ng://$REMOTE" \
+  --no-link --print-out-paths -L 2> >(grep -v -E "evaluation warning|^trace|Platform\.config|^\s*$" >&2))
+TOP="${OUTS[0]}"; ESP="${OUTS[1]}"
+echo ">> toplevel: $TOP"; echo ">> esp:      $ESP"
+
+echo ">> copying closure to phone (server -> laptop -> phone)"
+nix copy --no-check-sigs --from "ssh-ng://$REMOTE" --to "ssh-ng://$PHONE" "$TOP" "$ESP"
+
+echo ">> activating profile"
+$SSH "nix-env -p /nix/var/nix/profiles/system --set '$TOP' && readlink /nix/var/nix/profiles/system"
+
+echo ">> writing ESP to cache partition"
+$SSH "set -e; dev=\$(readlink -f /dev/disk/by-partlabel/cache); sz=\$(stat -c %s '$ESP');
+      dd if='$ESP' of=\$dev bs=4M conv=fsync status=none;
+      a=\$(sha256sum < '$ESP' | cut -c1-16); b=\$(head -c \$sz \$dev | sha256sum | cut -c1-16);
+      echo \"esp \$a / written \$b\"; [ \"\$a\" = \"\$b\" ]"
+
+if [ "${1:-}" != "--no-reboot" ]; then
+  echo ">> rebooting phone"; $SSH "systemctl reboot" || true
+fi

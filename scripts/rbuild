@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Build a flake package on nixos-server (eval local, fetch+build remote),
+# then copy the resulting files into ./out/<pkg>/.
+#   rbuild [pkg]   (default: images)
+set -euo pipefail
+REMOTE="${REMOTE:-div-nix@nixos-server}"
+PKG="${1:-images}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+echo ">> building .#$PKG on $REMOTE"
+OUT=$(nix build ".#$PKG" \
+  --eval-store auto \
+  --store "ssh-ng://$REMOTE" \
+  --no-link --print-out-paths -L)
+echo ">> $OUT"
+
+# Opt-in (GCROOT=1): pin result on the server under ~/.cache/miatoll-gcroots.
+[ "${GCROOT:-0}" = 1 ] && ssh "$REMOTE" "mkdir -p ~/.cache/miatoll-gcroots && nix-store --realise '$OUT' --add-root ~/.cache/miatoll-gcroots/$PKG --indirect >/dev/null"
+
+mkdir -p "out/$PKG"
+if ssh "$REMOTE" test -d "$OUT"; then
+  rsync -azL --sparse --ignore-times --delete --chmod=u+w "$REMOTE:$OUT/" "out/$PKG/"
+else
+  rsync -azL --sparse --ignore-times --chmod=u+w "$REMOTE:$OUT" "out/$PKG/$PKG.img"
+fi
+ls -lh "out/$PKG"

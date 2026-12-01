@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Wait for stage-1 USB networking (172.16.42.1) and grab diagnostics over SSH.
+# Window is ~13s..60s after boot (60s = stage-1 hung-task timeout).
+set -u
+OUT="$(cd "$(dirname "$0")/.." && pwd)/out/stage1-$(date +%H%M%S)"
+mkdir -p "$OUT"
+SSH="sshpass -p \"\" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive root@172.16.42.1"
+echo "waiting for 172.16.42.1 ..."
+timeout "${WAIT:-180}" bash -c 'until ping -c1 -W1 172.16.42.1 >/dev/null 2>&1; do :; done' || { echo "no phone"; exit 1; }
+echo "up at $(date +%T), grabbing into $OUT"
+$SSH 'uname -a; cat /proc/uptime; cat /proc/cmdline; cat /proc/partitions; ls -la /dev/disk/by-partlabel/ 2>&1 | head -80; ls /sys/class/udc /sys/class/net' > "$OUT/info.txt" 2>&1
+$SSH 'dmesg' > "$OUT/dmesg.txt" 2>&1
+$SSH 'cat /run/log/stage-1.log' > "$OUT/stage-1.log" 2>&1
+$SSH 'mount -t debugfs none /sys/kernel/debug 2>/dev/null; cat /sys/kernel/debug/devices_deferred' > "$OUT/deferred.txt" 2>&1
+wc -l "$OUT"/*

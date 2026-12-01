@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Flash the pmOS-style layout from ./out/images. Phone must be in ABL fastboot (not U-Boot's).
+#   flash-gram test      flash cache(esp), then RAM-boot u-boot (boot/userdata untouched)
+#   flash-gram ramboot   just RAM-boot u-boot ($UBOOT overrides image)
+#   flash-gram all       boot(u-boot) + cache(esp) + userdata(rootfs), erase dtbo
+#   flash-gram uboot|esp|rootfs
+# Notes:
+#  - A 2nd `fastboot boot` in the same ABL session gets reset after ~8s (watchdog?),
+#    so we always `fastboot reboot bootloader` before RAM-booting.
+#  - dtbo must be erased or ABL refuses the U-Boot image.
+# Stock boot/dtbo backups: /home/media/Projects/miatoll-nixos/miatoll-backup on the server.
+set -euo pipefail
+D="$(cd "$(dirname "$0")/.." && pwd)/out/images"
+UBOOT="${UBOOT:-$D/u-boot.img}"
+fastboot devices | grep -q . || { echo "no fastboot device"; exit 1; }
+[ "$(fastboot getvar product 2>&1 | awk '/product:/{print $2}')" = gram ] || { echo "not a gram (or in U-Boot fastboot)"; exit 1; }
+[ "$(fastboot getvar kernel 2>&1 | awk '/kernel:/{print $2}')" = uefi ] || { echo "not ABL fastboot"; exit 1; }
+# Prefer the sparse rootfs (out/images/rootfs.simg, from `rbuild rootfs-sparse` + zstd -d);
+# fall back to a raw rootfs.img.
+rootfs_img() { if [ -f "$D/rootfs.simg" ]; then echo "$D/rootfs.simg"; else echo "$D/rootfs.img"; fi; }
+ramboot() { fastboot reboot bootloader; fastboot getvar product >/dev/null 2>&1; fastboot boot "$UBOOT" || true; }
+case "${1:-}" in
+  uboot)   fastboot flash boot "$D/u-boot.img" ;;
+  esp)     fastboot flash cache "$D/esp.img" ;;
+  rootfs)  fastboot flash userdata "$(rootfs_img)" ;;
+  ramboot) ramboot ;;
+  test)    fastboot flash cache "$D/esp.img"; ramboot ;;
+  all)
+    read -rp "This wipes boot, dtbo, cache and userdata. Type YES: " a; [ "$a" = YES ] || exit 1
+    fastboot erase dtbo
+    fastboot flash boot "$D/u-boot.img"
+    fastboot flash cache "$D/esp.img"
+    fastboot flash userdata "$(rootfs_img)"
+    fastboot reboot
+    ;;
+  *) sed -n '2,11p' "$0"; exit 1 ;;
+esac

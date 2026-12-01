@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Show what's inside an ESP image's UKI: cmdline + stage-1 task files.
+# Run before flashing to make sure the image is the one you think it is.
+set -euo pipefail
+IMG="$(realpath "${1:-$(dirname "$0")/../out/images/esp.img}")"
+D=$(mktemp -d); trap 'chmod -R u+w "$D" 2>/dev/null; rm -rf "$D"' EXIT
+cd "$D"
+mcopy -i "$IMG" ::/EFI/boot/bootaa64.efi boot.efi
+aarch64-unknown-linux-gnu-objcopy -O binary --only-section=.initrd boot.efi initrd.img
+aarch64-unknown-linux-gnu-objcopy -O binary --only-section=.cmdline boot.efi cmdline.txt
+echo "sha256:  $(sha256sum "$IMG" | cut -c1-16)"
+echo "cmdline: $(cat cmdline.txt)"
+mkdir r; (cd r; xz -dc ../initrd.img | cpio -id --quiet 2>/dev/null)
+echo "stage-1 tasks:"; ls r/nix/store | grep -E "task\.rb$" | sed 's/^[a-z0-9]*-/  /'
