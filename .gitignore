@@ -12,3 +12,6 @@ devices/*/kernel/config.*.old
 
 # gram-nixos: local build outputs (scripts/rbuild)
 out/
+
+# downstream sources used as reference (not committed)
+reference/
