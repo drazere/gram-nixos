@@ -1,5 +1,5 @@
 From: gram-nixos
-Subject: [PATCH] power: supply: qcom_qg: OCV-table state of charge with IR compensation
+Subject: [PATCH] power: supply: qcom_qg: OCV-table state of charge, real status
 
 The driver computed capacity as a straight line between voltage_min and
 voltage_max on the loaded terminal voltage, so the percentage dropped under
@@ -10,7 +10,17 @@ power_supply_batinfo_ocv2cap(), and smooth the reported value (never rises
 while discharging, never falls while charging, gradual steps).
 Falls back to the old linear mapping without a table.
 
+Also report a real POWER_SUPPLY_PROP_STATUS (charging/discharging/full/
+not charging from the linked charger and the current direction) instead of
+Unknown, and forward external_power_changed so userspace sees plug/unplug
+immediately (needs "power-supplies = <&charger>" on the qgauge node).
+
+Report current_now/current_avg with the power_supply ABI sign (positive =
+charging); the QG ADC reads positive while discharging, which made UPower
+show "discharging" while charging.
+
 ---
+
 --- a/drivers/power/supply/qcom_qg.c
 +++ b/drivers/power/supply/qcom_qg.c
 @@ -4,6 +4,8 @@
@@ -49,7 +59,7 @@ Falls back to the old linear mapping without a table.
  {
  	int ret, voltage_now;
  	int voltage_min = chip->batt_info->voltage_min_design_uv;
-@@ -100,6 +105,70 @@
+@@ -100,6 +105,116 @@
  	return 0;
  }
  
@@ -117,10 +127,94 @@ Falls back to the old linear mapping without a table.
 +	return 0;
 +}
 +
++#define QG_CHARGING_THRESHOLD_UA	20000
++
++/*
++ * gram-nixos: real charging status instead of "Unknown", so userspace
++ * (UPower/Phosh) doesn't have to guess from slow polling. Uses the charger
++ * linked via "power-supplies" (online or not) and the direction of the
++ * battery current (negative = into the battery).
++ */
++static int qcom_qg_get_status(struct qcom_qg_chip *chip, int *val)
++{
++	int ret, current_now, supplied;
++
++	ret = qcom_qg_get_current(chip, QG_LAST_ADC_I_DATA0_REG, &current_now);
++	if (ret)
++		return ret;
++
++	supplied = power_supply_am_i_supplied(chip->batt_psy);
++	if (supplied < 0) {
++		/* No supplier linked: go by current direction only. */
++		if (current_now < -QG_CHARGING_THRESHOLD_UA)
++			*val = POWER_SUPPLY_STATUS_CHARGING;
++		else if (current_now > QG_CHARGING_THRESHOLD_UA)
++			*val = POWER_SUPPLY_STATUS_DISCHARGING;
++		else
++			*val = POWER_SUPPLY_STATUS_UNKNOWN;
++		return 0;
++	}
++
++	if (!supplied)
++		*val = POWER_SUPPLY_STATUS_DISCHARGING;
++	else if (current_now < -QG_CHARGING_THRESHOLD_UA)
++		*val = POWER_SUPPLY_STATUS_CHARGING;
++	else if (chip->soc_valid && chip->soc_reported >= 95)
++		*val = POWER_SUPPLY_STATUS_FULL;
++	else
++		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
++
++	return 0;
++}
++
++/* Charger plugged/unplugged: tell userspace right away. */
++static void qcom_qg_external_power_changed(struct power_supply *psy)
++{
++	power_supply_changed(psy);
++}
++
  static enum power_supply_property qcom_qg_props[] = {
  	POWER_SUPPLY_PROP_STATUS,
  	POWER_SUPPLY_PROP_TECHNOLOGY,
-@@ -213,6 +282,7 @@
+@@ -125,7 +240,9 @@
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
++		ret = qcom_qg_get_status(chip, &val->intval);
++		if (ret)
++			return ret;
+ 		break;
+ 	case POWER_SUPPLY_PROP_TECHNOLOGY:
+ 		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
+@@ -158,12 +275,18 @@
+ 				QG_LAST_ADC_I_DATA0_REG, &val->intval);
+ 		if (ret)
+ 			return ret;
++		/*
++		 * The QG ADC reads positive while discharging; the power_supply
++		 * ABI wants positive for charging (UPower relies on the sign).
++		 */
++		val->intval = -val->intval;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CURRENT_AVG:
+ 		ret = qcom_qg_get_current(chip,
+ 				QG_S2_NORMAL_AVG_I_DATA0_REG, &val->intval);
+ 		if (ret)
+ 			return ret;
++		val->intval = -val->intval;	/* ABI sign, see CURRENT_NOW */
+ 		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
+ 		val->intval = chip->batt_info->charge_full_design_uah;
+@@ -200,6 +323,7 @@
+ 	.properties = qcom_qg_props,
+ 	.num_properties = ARRAY_SIZE(qcom_qg_props),
+ 	.get_property = qcom_qg_get_property,
++	.external_power_changed = qcom_qg_external_power_changed,
+ };
+ 
+ static int qcom_qg_probe(struct platform_device *pdev)
+@@ -213,6 +337,7 @@
  		return -ENOMEM;
  
  	chip->dev = &pdev->dev;

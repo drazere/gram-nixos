@@ -67,10 +67,35 @@ let
       log "screen off: cpu0 only, max $LOW kHz"
     }
 
+    # GPU (Adreno 618, devfreq simple_ondemand, 180-750 MHz): it runtime-
+    # suspends (powers off) when idle, so screen-off needs nothing. With the
+    # screen on, simple_ondemand jumps to 750 MHz readily; cap it on battery.
+    GPU=$(ls -d /sys/class/devfreq/*.gpu 2>/dev/null | head -1)
+    GPU_BATT_MAX=565000000
+    gpu_state=""
+    gpu_policy() {
+      [ -n "$GPU" ] || return 0
+      online=0
+      for s in /sys/class/power_supply/*; do
+        [ "$(cat "$s/type" 2>/dev/null)" = Battery ] && continue
+        [ "$(cat "$s/online" 2>/dev/null)" = 1 ] && online=1
+      done
+      want=$([ "$online" = 1 ] && echo charger || echo battery)
+      [ "$want" = "$gpu_state" ] && return 0
+      if [ "$want" = charger ]; then
+        max=$(tr ' ' '\n' < "$GPU/available_frequencies" | grep -v '^$' | sort -n | tail -1)
+      else
+        max=$GPU_BATT_MAX
+      fi
+      echo "$max" > "$GPU/max_freq" 2>/dev/null && log "gpu: $want, max $max Hz"
+      gpu_state=$want
+    }
+
     trap 'awake; exit 0' TERM INT
     awake
     state=on; off_since=0
     while :; do
+      gpu_policy
       if screen_on; then
         off_since=0
         [ "$state" = on ] || { awake; state=on; }

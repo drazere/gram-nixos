@@ -37,7 +37,7 @@ echo ">> toplevel: $TOP"; echo ">> esp:      $ESP"
 if [ $DIRECT = 1 ]; then
   echo ">> copying closure to phone (server -> phone over Tailscale)"
   # Runs on the server with its own key (keys/nixos-server.pub is authorized for root on the phone).
-  ssh "$REMOTE" "NIX_SSHOPTS='-o StrictHostKeyChecking=accept-new' nix copy --no-check-sigs --to 'ssh-ng://$PHONE' '$TOP' '$ESP'"
+  ssh "$REMOTE" "NIX_SSHOPTS='-C -o StrictHostKeyChecking=accept-new' nix copy --no-check-sigs --to 'ssh-ng://$PHONE' '$TOP' '$ESP'"
 else
   echo ">> copying closure to phone (server -> laptop -> phone)"
   nix copy --no-check-sigs --from "ssh-ng://$REMOTE" --to "ssh-ng://$PHONE" "$TOP" "$ESP"

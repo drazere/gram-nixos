@@ -15,3 +15,8 @@ out/
 
 # downstream sources used as reference (not committed)
 reference/
+
+# REA reverse-engineering toolkit (npm rea-agents 7.0.0, verified tarball; not committed)
+tools/rea/
+.mcp.json
+.claude/

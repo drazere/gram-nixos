@@ -41,4 +41,41 @@
       RestartSec = "1";
     };
   };
+
+  # --- Cellular: ModemManager over QMI/QRTR (built with qrtr in nixpkgs) ---
+  networking.modemmanager.enable = true;
+
+  # Qualcomm modems often don't provision the SIM application by themselves;
+  # activate the primary GW provisioning session on the first present card
+  # before ModemManager starts. From mobile-nixos quirks/qualcomm/sdm845-modem.nix.
+  systemd.services.msm-modem-uim-selection = {
+    description = "Select the SIM (UIM) provisioning session on the Qualcomm modem";
+    before = [ "ModemManager.service" ];
+    wantedBy = [ "ModemManager.service" ];
+    after = [ "rmtfs.service" ];
+    path = with pkgs; [ libqmi gawk gnugrep coreutils ];
+    script = ''
+      QMICLI_MODEM="qmicli --silent -pd qrtr://0"
+      # Wait for the modem to answer on QRTR (it boots after rmtfs).
+      for i in $(seq 1 30); do
+        $QMICLI_MODEM --uim-get-card-status >/dev/null 2>&1 && break
+        sleep 2
+      done
+      QMI_CARDS=$($QMICLI_MODEM --uim-get-card-status)
+      if ! printf "%s" "$QMI_CARDS" | grep -Fq "Primary GW:   session doesn't exist"
+      then
+          $QMICLI_MODEM --uim-change-provisioning-session='activate=no,session-type=primary-gw-provisioning' > /dev/null
+      fi
+      if ! printf "%s" "$QMI_CARDS" | grep -q "Card state: 'present'"; then
+        echo "no SIM card present; nothing to provision"; exit 0
+      fi
+      FIRST_PRESENT_SLOT=$(printf "%s" "$QMI_CARDS" | grep "Card state: 'present'" -m1 -B1 | head -n1 | cut -c7-7)
+      FIRST_PRESENT_AID=$(printf "%s" "$QMI_CARDS" | grep "usim (2)" -m1 -A3 | tail -n1 | awk '{print $1}')
+      $QMICLI_MODEM --uim-change-provisioning-session="slot=$FIRST_PRESENT_SLOT,activate=yes,session-type=primary-gw-provisioning,aid=$FIRST_PRESENT_AID" > /dev/null
+    '';
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+  };
 }

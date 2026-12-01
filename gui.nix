@@ -49,6 +49,24 @@ in
   hardware.wirelessRegulatoryDatabase = true;
 
   # App store on the phone: GNOME Software + Flatpak (Flathub).
+  # nmap/zenmap without root: raw-socket capabilities on a wrapper, and tell
+  # nmap to use them (it otherwise assumes it needs uid 0).
+  security.wrappers.nmap = {
+    owner = "root"; group = "root";
+    capabilities = "cap_net_raw,cap_net_admin,cap_net_bind_service+eip";
+    source = "${pkgs.nmap}/bin/nmap";
+  };
+  environment.variables.NMAP_PRIVILEGED = "1";
+
+  # Battery thresholds from postmarketOS soc-qcom (UPower.conf): power off
+  # cleanly at 3% instead of browning out.
+  services.upower = {
+    percentageLow = 10;
+    percentageCritical = 5;
+    percentageAction = 3;
+    criticalPowerAction = "PowerOff";
+  };
+
   services.flatpak.enable = true;
   systemd.services.flathub-remote = {
     description = "Add the Flathub Flatpak remote";
@@ -68,7 +86,12 @@ in
     };
   };
 
-  # programs.calls.enable = true;  # later, once the modem is brought up
+  # Phone calls (GNOME Calls) and SMS/MMS (Chatty), via ModemManager.
+  programs.calls.enable = true;
+  # Chatty depends on olm (Matrix E2EE library) which nixpkgs marks insecure
+  # (deprecated, known side-channel issues). Only Chatty's Matrix support
+  # uses it; it's needed here for SMS/MMS. Don't add Matrix accounts to Chatty.
+  nixpkgs.config.permittedInsecurePackages = [ "olm-3.2.16" ];
 
   # Development: never suspend. A suspended phone drops off Wi-Fi/Tailscale,
   # which kept breaking SSH and deploys. Screen blanking/locking still works.
@@ -88,6 +111,9 @@ in
   environment.systemPackages = with pkgs; [
     gnome-console
     gnome-software
+    alsa-utils   # amixer/aplay/speaker-test for audio debugging
+    zenmap       # nmap + GUI
+    chatty       # SMS/MMS
     # epiphany  # pulls webkitgtk (huge); add back later
   ];
 }

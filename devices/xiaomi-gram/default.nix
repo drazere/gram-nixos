@@ -11,6 +11,8 @@
   imports = [
     ./u-boot.nix
     ./modem.nix
+    ./audio.nix
+    ./sensors.nix
   ];
 
   mobile.device.name = "xiaomi-gram";

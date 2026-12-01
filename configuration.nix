@@ -75,5 +75,8 @@
   services.openssh.enable = true;
   services.openssh.settings.PermitRootLogin = "yes";
 
+  # We boot via U-Boot + UKI, not systemd-boot: nothing to update.
+  systemd.services.systemd-boot-random-seed.enable = false;
+
   system.stateVersion = "26.05";
 }

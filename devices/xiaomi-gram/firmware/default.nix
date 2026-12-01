@@ -15,4 +15,11 @@ runCommand "xiaomi-gram-firmware" {
 } ''
   mkdir -p $out/lib
   cp -r $src/lib/firmware $out/lib/firmware
+
+  # DSP-side files served to the ADSP by hexagonrpcd (sensor configs/registry,
+  # audio calibration, DSP modules). hexagonrpcd also looks up "socinfo".
+  mkdir -p $out/share
+  cp -r $src/usr/share/qcom $out/share/qcom
+  chmod -R u+w $out/share/qcom
+  ln -s /sys/devices/soc0 $out/share/qcom/sm7125/Xiaomi/miatoll/socinfo
 ''

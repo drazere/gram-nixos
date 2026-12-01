@@ -50,6 +50,9 @@ let
         --replace-fail 'voltage-max-design-microvolt = <4400000>;' 'voltage-max-design-microvolt = <4400000>;
 		constant-charge-voltage-max-microvolt = <4400000>;
 		constant-charge-current-max-microamp = <2000000>;'
+      # Link the fuel gauge to the charger: real status + instant plug/unplug
+      # updates (kernel patch 0002).
+      printf '\n&pm6150_qgauge {\n\tpower-supplies = <&pm6150_charger>;\n};\n' >> dts/upstream/src/arm64/qcom/sm7125-xiaomi-common.dtsi
       # Battery OCV profile (fuel gauge; kernel patch 0002).
       cat ${./dts/battery-j6b-nvt.dtsi} >> dts/upstream/src/arm64/qcom/sm7125-xiaomi-common.dtsi
       cat >> dts/upstream/src/arm64/qcom/sm7125-xiaomi-common.dtsi <<'EOF'
