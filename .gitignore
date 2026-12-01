@@ -20,3 +20,6 @@ reference/
 tools/rea/
 .mcp.json
 .claude/
+tools/rea-env.sh
+tools/.ghidra-root
+tools/.jdk-root
