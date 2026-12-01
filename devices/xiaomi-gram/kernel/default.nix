@@ -22,6 +22,8 @@ mobile-nixos.kernel-builder {
     # PM6150 charger: mainline qcom_smbx (+fixes) + SMB5 v4 + PM6150 data.
     # See docs/charging.md. Module is blacklisted until bring-up is done.
     ./patches/0001-power-supply-qcom-smbx-SMB5-and-PM6150.patch
+    # Fuel gauge: OCV-table state of charge (battery profile in DT).
+    ./patches/0002-power-supply-qcom-qg-ocv-table-soc.patch
   ];
 
   # drm/msm generates headers with python

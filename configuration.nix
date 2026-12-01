@@ -7,6 +7,8 @@
     ./devices/xiaomi-gram/stage-1/ssh.nix
     # User `divay` + Phosh.
     ./gui.nix
+    # CPU policy: full speed when the screen is on, one slow core when off.
+    ./power-policy.nix
   ];
 
   # Stage-1: USB networking (RNDIS) on 172.16.42.1, host gets .2.
@@ -20,10 +22,6 @@
   # mobile.boot.stage-1.bootConfig.log.level = "DEBUG";  # task scheduler detail
   # NOTE: debug/dump-to-cache-task.rb crashes init (mruby spawn EINVAL on the
   # long multi-line script) - needs reworking before use.
-
-  # PM6150 charger driver (qcom_smbx SMB5 port): never auto-load until the
-  # supervised bring-up in docs/charging.md is done. Load by hand: modprobe qcom_pmi8998_charger
-  boot.blacklistedKernelModules = [ "qcom_pmi8998_charger" ];
 
   boot.kernelParams = [
     "console=tty0"
@@ -53,6 +51,17 @@
   # Tailscale: once Wi-Fi works, the build server can reach the phone directly
   # (no USB/laptop hop). First login: `sudo tailscale up` on the phone.
   services.tailscale.enable = true;
+  # Without this, peers can't open a direct WireGuard path (UDP 41641) and
+  # everything goes through a DERP relay (slow, and flaky SSH).
+  services.tailscale.openFirewall = true;
+
+  # IPv6 from this phone on the home network doesn't get through (Tailscale's
+  # control server: IPv4 200 OK, IPv6 timeout), which kept Tailscale offline.
+  # Revisit when IPv6 works upstream.
+  networking.enableIPv6 = false;
+
+  # Wi-Fi power saving made the phone drop/delay incoming connections.
+  networking.networkmanager.wifi.powersave = false;
   # Started before Wi-Fi was up, tailscaled got stuck ("NoState", control
   # long-polls timing out) until restarted. Wait for the network.
   systemd.services.tailscaled = {

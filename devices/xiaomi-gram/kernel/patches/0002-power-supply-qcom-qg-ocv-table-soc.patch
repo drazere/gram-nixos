@@ -1,0 +1,130 @@
+From: gram-nixos
+Subject: [PATCH] power: supply: qcom_qg: OCV-table state of charge with IR compensation
+
+The driver computed capacity as a straight line between voltage_min and
+voltage_max on the loaded terminal voltage, so the percentage dropped under
+load and jumped while charging. If the battery node has an
+ocv-capacity-table, estimate OCV = V_avg + I_avg * R (R from
+factory-internal-resistance-micro-ohms), map it with
+power_supply_batinfo_ocv2cap(), and smooth the reported value (never rises
+while discharging, never falls while charging, gradual steps).
+Falls back to the old linear mapping without a table.
+
+---
+--- a/drivers/power/supply/qcom_qg.c
++++ b/drivers/power/supply/qcom_qg.c
+@@ -4,6 +4,8 @@
+  */
+ 
+ #include <linux/iio/consumer.h>
++#include <linux/jiffies.h>
++#include <linux/mutex.h>
+ #include <linux/init.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+@@ -35,6 +37,12 @@
+ 
+ 	struct power_supply *batt_psy;
+ 	struct power_supply_battery_info *batt_info;
++
++	/* Smoothed state of charge (OCV-table mode) */
++	struct mutex soc_lock;
++	bool soc_valid;
++	int soc_reported;
++	unsigned long soc_stamp;
+ };
+ 
+ static int qcom_qg_get_current(struct qcom_qg_chip *chip, u8 offset, int *val)
+@@ -72,11 +80,8 @@
+ 	return 0;
+ }
+ 
+-/*
+- * Yes, this function simply calculates the capacity based on
+- * the current voltage. This will be rewritten in the future.
+- */
+-static int qcom_qg_get_capacity(struct qcom_qg_chip *chip, int *val)
++/* Linear fallback: no OCV table in the battery node. */
++static int qcom_qg_get_capacity_linear(struct qcom_qg_chip *chip, int *val)
+ {
+ 	int ret, voltage_now;
+ 	int voltage_min = chip->batt_info->voltage_min_design_uv;
+@@ -100,6 +105,70 @@
+ 	return 0;
+ }
+ 
++#define QG_SOC_STEP_INTERVAL	(20 * HZ)
++
++/*
++ * gram-nixos: OCV-table based state of charge.
++ *
++ * The averaged terminal voltage sags under load and rises while charging,
++ * so first estimate the open-circuit voltage with the battery's internal
++ * resistance (OCV = V + I * R, I positive when discharging), then map it to
++ * a percentage with the battery profile's ocv-capacity-table (from the
++ * vendor QG profile). The reported value is smoothed: it never rises while
++ * discharging, never falls while charging, and approaches the target in
++ * steps at most every QG_SOC_STEP_INTERVAL.
++ */
++static int qcom_qg_get_capacity(struct qcom_qg_chip *chip, int *val)
++{
++	struct power_supply_battery_info *info = chip->batt_info;
++	int ret, voltage_avg, current_avg, temp_mdegc, temp_c = 25;
++	int r_uohm, target, diff, step;
++	s64 ocv;
++
++	if (!info->ocv_table_size[0] || !info->ocv_table[0])
++		return qcom_qg_get_capacity_linear(chip, val);
++
++	ret = qcom_qg_get_voltage(chip, QG_S2_NORMAL_AVG_V_DATA0_REG,
++				  &voltage_avg);
++	if (ret)
++		return ret;
++	ret = qcom_qg_get_current(chip, QG_S2_NORMAL_AVG_I_DATA0_REG,
++				  &current_avg);
++	if (ret)
++		return ret;
++	if (!iio_read_channel_processed(chip->batt_therm_chan, &temp_mdegc))
++		temp_c = temp_mdegc / 1000;
++
++	r_uohm = info->factory_internal_resistance_uohm > 0 ?
++		 info->factory_internal_resistance_uohm : 0;
++	ocv = voltage_avg + div_s64((s64)current_avg * r_uohm, 1000000);
++
++	target = power_supply_batinfo_ocv2cap(info, (int)ocv, temp_c);
++	if (target < 0)
++		return qcom_qg_get_capacity_linear(chip, val);
++	target = clamp(target, 0, 100);
++
++	mutex_lock(&chip->soc_lock);
++	if (!chip->soc_valid) {
++		chip->soc_reported = target;
++		chip->soc_stamp = jiffies;
++		chip->soc_valid = true;
++	} else if (time_after(jiffies, chip->soc_stamp + QG_SOC_STEP_INTERVAL)) {
++		diff = target - chip->soc_reported;
++		/* Catch up faster when far off, but never jump. */
++		step = max(1, abs(diff) / 5);
++		if (diff > 0 && current_avg <= 0)	/* charging or idle */
++			chip->soc_reported += min(step, diff);
++		else if (diff < 0 && current_avg >= 0)	/* discharging or idle */
++			chip->soc_reported -= min(step, -diff);
++		chip->soc_stamp = jiffies;
++	}
++	*val = chip->soc_reported;
++	mutex_unlock(&chip->soc_lock);
++
++	return 0;
++}
++
+ static enum power_supply_property qcom_qg_props[] = {
+ 	POWER_SUPPLY_PROP_STATUS,
+ 	POWER_SUPPLY_PROP_TECHNOLOGY,
+@@ -213,6 +282,7 @@
+ 		return -ENOMEM;
+ 
+ 	chip->dev = &pdev->dev;
++	mutex_init(&chip->soc_lock);
+ 
+ 	/* Regmap */
+ 	chip->regmap = dev_get_regmap(chip->dev->parent, NULL);
