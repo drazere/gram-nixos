@@ -44,7 +44,13 @@
       dhcp-option = [ "3" "6" ]; # no gateway / DNS for the host
     };
   };
-  networking.firewall.trustedInterfaces = [ "usb0" ];
+  networking.firewall.trustedInterfaces = [ "usb0" "tailscale0" ];
+
+  # Tailscale: once Wi-Fi works, the build server can reach the phone directly
+  # (no USB/laptop hop). First login: `sudo tailscale up` on the phone.
+  services.tailscale.enable = true;
+  # Let the phone accept store paths pushed/built by root over SSH (deploys).
+  nix.settings.trusted-users = [ "root" "@wheel" ];
 
   users.users.root.initialPassword = "nixos";
   services.openssh.enable = true;

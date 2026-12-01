@@ -10,6 +10,7 @@
 {
   imports = [
     ./u-boot.nix
+    ./modem.nix
   ];
 
   mobile.device.name = "xiaomi-gram";

@@ -22,6 +22,14 @@ mobile-nixos.kernel-builder {
   nativeBuildInputs = [ buildPackages.python3 ];
 
   isModular = true;
+  # The builder installs modules but leaves no modules.dep, and NixOS'
+  # aggregateModules skips depmod when the module tree is a single read-only
+  # symlink -> modprobe finds nothing in stage-2 (no evdev = no input = no Phosh).
+  postInstall = ''
+    echo ":: Generating module dependency index"
+    ${buildPackages.kmod}/bin/depmod -b $out -a 6.14.7
+    test -s $out/lib/modules/6.14.7/modules.dep
+  '';
   # Uncompressed Image: required for the EFI stub / UKI.
   isCompressed = false;
 }
