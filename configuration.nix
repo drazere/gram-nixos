@@ -49,6 +49,12 @@
   # Tailscale: once Wi-Fi works, the build server can reach the phone directly
   # (no USB/laptop hop). First login: `sudo tailscale up` on the phone.
   services.tailscale.enable = true;
+  # Started before Wi-Fi was up, tailscaled got stuck ("NoState", control
+  # long-polls timing out) until restarted. Wait for the network.
+  systemd.services.tailscaled = {
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+  };
   # Let the phone accept store paths pushed/built by root over SSH (deploys).
   nix.settings.trusted-users = [ "root" "@wheel" ];
 

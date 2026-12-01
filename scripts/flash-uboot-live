@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Write a U-Boot image to the `boot` partition of the *running* phone over SSH
+# (no fastboot needed), verify it, optionally reboot.
+#   flash-uboot-live [image] [--reboot]      (default image: out/u-boot/u-boot.img)
+# Recovery if the new U-Boot doesn't boot: Xiaomi fastboot (Power + Vol-Down),
+#   fastboot flash boot out/u-boot-known-good.img
+set -euo pipefail
+PHONE="${PHONE:-root@100.68.158.66}"
+IMG="$(dirname "$0")/../out/u-boot/u-boot.img"; REBOOT=0
+for a in "$@"; do case "$a" in --reboot) REBOOT=1 ;; *) IMG="$a" ;; esac; done
+O="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes"
+[ "$(head -c 8 "$IMG")" = "ANDROID!" ] || { echo "not an Android boot image: $IMG"; exit 1; }
+scp $O "$IMG" "$PHONE:/tmp/u-boot.img"
+ssh $O "$PHONE" 'set -e; dev=$(readlink -f /dev/disk/by-partlabel/boot); sz=$(stat -c %s /tmp/u-boot.img)
+  dd if=/tmp/u-boot.img of=$dev bs=4096 conv=fsync status=none
+  a=$(sha256sum < /tmp/u-boot.img | cut -c1-16); b=$(head -c $sz $dev | sha256sum | cut -c1-16)
+  echo "u-boot $a / written $b on $dev"; [ "$a" = "$b" ]'
+[ $REBOOT = 1 ] && { echo ">> rebooting"; ssh $O "$PHONE" systemctl reboot || true; }

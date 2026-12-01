@@ -56,7 +56,7 @@ Tested on a POCO M2 Pro (`gram`), Huaxing panel:
 | GPU acceleration (Adreno 618) | 🚧 | firmware included, not verified yet |
 | Touchscreen | 🚧 | firmware included, not verified yet |
 | Wi-Fi, Bluetooth, modem, audio, sensors, cameras | ❌ | not set up yet (work in postmarketOS, so should be doable) |
-| Charging | ❓ | postmarketOS lists charging as not working on miatoll |
+| Charging | 🟡 | works at the PMIC default current (slow): USB-C port patched to dual-role/prefer-sink (upstream DT is source-only, which made the phone power the host). No SM7125 charger driver in mainline to raise the current |
 
 ---
 

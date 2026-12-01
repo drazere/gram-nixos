@@ -28,6 +28,17 @@ let
     postPatch = old.postPatch + ''
       substituteInPlace arch/arm/dts/qcom-multi-dummy.dts \
         --replace-fail '"androidboot.hwname=curtana"' '"androidboot.hwname=gram"'
+
+      # The kernel boots with the DT U-Boot hands over, so DT fixes go here.
+      # Upstream declares the USB-C port source-only: Linux then turns on the
+      # 5V VBUS boost and powers whatever is plugged in (seen: usb_vbus enabled,
+      # battery draining into a laptop) and can never accept a charger.
+      # Make it dual-role, preferring sink.
+      substituteInPlace dts/upstream/src/arm64/qcom/sm7125-xiaomi-common.dtsi \
+        --replace-fail 'power-role = "source";' 'power-role = "dual";
+		try-power-role = "sink";
+		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)>;
+		op-sink-microwatt = <10000000>;'
     '' + lib.optionalString debug ''
       # Debug: console on USB CDC-ACM from the start, long autoboot delay, no auto-retry.
       substituteInPlace board/qualcomm/qcom-phone.env \
