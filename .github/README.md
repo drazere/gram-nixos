@@ -5,6 +5,11 @@ A port of [Mobile NixOS](https://github.com/mobile-nixos/mobile-nixos) to the
 It runs a mainline Linux kernel and a full NixOS system, booted through U-Boot,
 following the same boot approach as postmarketOS's `xiaomi-miatoll` port.
 
+This repository is a **fork of Mobile NixOS** (branch `main`, based on upstream
+`development` @ `820abae`). The Mobile NixOS tree is at the root as usual; the
+gram-specific parts are `devices/xiaomi-gram/`, `flake.nix`, `configuration.nix`,
+`gui.nix`, `keys/` and `scripts/`.
+
 > [!WARNING]
 > **Tested on exactly one device: a POCO M2 Pro (`gram`) with the Huaxing panel.**
 > It has *not* been tested on any other miatoll variant (Redmi Note 9S `curtana`,
@@ -111,7 +116,7 @@ Clone and enter the dev shell (it provides `fastboot`, `adb`, `zstd`, `mtools`
 and puts `scripts/` on your `PATH`):
 
 ```sh
-git clone <this repo> gram-nixos && cd gram-nixos
+git clone https://github.com/drazere/gram-nixos && cd gram-nixos
 nix develop
 ```
 
