@@ -15,6 +15,7 @@ cd "$(dirname "$0")/.."
 echo ">> building toplevel + esp on $REMOTE"
 mapfile -t OUTS < <(nix build .#toplevel .#esp --eval-store auto --store "ssh-ng://$REMOTE" \
   --no-link --print-out-paths -L 2> >(grep -v -E "evaluation warning|^trace|Platform\.config|^\s*$" >&2))
+if [ "${#OUTS[@]}" -ne 2 ]; then echo "!! build failed (see errors above); nothing was deployed" >&2; exit 1; fi
 TOP="${OUTS[0]}"; ESP="${OUTS[1]}"
 echo ">> toplevel: $TOP"; echo ">> esp:      $ESP"
 

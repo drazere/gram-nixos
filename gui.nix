@@ -35,6 +35,8 @@ in
           rev = "65cc045db346c65a47bb02370e1f82e81a327291"; # v0.54.0
           hash = "sha256-eCM2PSn0sDnL7iDbgt6phQsGmdeBfkVjOkxt42WxyXo=";
         };
+        # 0.54 predates the govarnam (transliteration) option nixpkgs passes.
+        mesonFlags = builtins.filter (f: !(lib.hasPrefix "-Dgovarnam" f)) old.mesonFlags;
       });
     })
   ];
