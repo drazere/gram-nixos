@@ -70,6 +70,14 @@ in
 
   # programs.calls.enable = true;  # later, once the modem is brought up
 
+  # Development: never suspend. A suspended phone drops off Wi-Fi/Tailscale,
+  # which kept breaking SSH and deploys. Screen blanking/locking still works.
+  # Revisit once suspend/resume (and wakeup on modem/USB) are tested.
+  systemd.targets.sleep.enable = false;
+  systemd.targets.suspend.enable = false;
+  systemd.targets.hibernate.enable = false;
+  systemd.targets.hybrid-sleep.enable = false;
+
   # Slimming (each of these pulled hundreds of MiB into the closure):
   services.orca.enable = false;                         # screen reader
   services.speechd.enable = false;                      # speech-dispatcher -> mbrola voices (645 MiB)
