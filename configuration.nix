@@ -9,6 +9,8 @@
     ./gui.nix
     # CPU policy: full speed when the screen is on, one slow core when off.
     ./power-policy.nix
+    # Alarm (RTC) and modem wakeups across suspend.
+    ./suspend.nix
   ];
 
   # Stage-1: USB networking (RNDIS) on 172.16.42.1, host gets .2.

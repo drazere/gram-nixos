@@ -1,0 +1,83 @@
+From: gram-nixos
+Subject: [PATCH] power: supply: qcom_qg: writable charge_now
+
+Expose the coulomb-counted remaining charge as charge_now and accept
+writes, so userspace can carry it across a reboot instead of the gauge
+restarting from an OCV estimate skewed by load or the charger.
+Applies on top of 0002.
+
+---
+--- a/drivers/power/supply/qcom_qg.c	2026-12-02 20:23:27.475366841 +0530
++++ b/drivers/power/supply/qcom_qg.c	2026-12-02 20:23:48.991056022 +0530
+@@ -295,6 +295,7 @@
+ 	POWER_SUPPLY_PROP_CURRENT_AVG,
+ 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+ 	POWER_SUPPLY_PROP_CHARGE_FULL,
++	POWER_SUPPLY_PROP_CHARGE_NOW,
+ 	POWER_SUPPLY_PROP_CAPACITY,
+ 	POWER_SUPPLY_PROP_TEMP,
+ };
+@@ -366,6 +367,13 @@
+ 			return ret;
+ 		val->intval *= 1000; /* mAh to uAh */
+ 		break;
++	case POWER_SUPPLY_PROP_CHARGE_NOW:
++		if (!chip->soc_valid)
++			return -EAGAIN;
++		mutex_lock(&chip->soc_lock);
++		val->intval = chip->soc_uah;
++		mutex_unlock(&chip->soc_lock);
++		break;
+ 	case POWER_SUPPLY_PROP_CAPACITY:
+ 		ret = qcom_qg_get_capacity(chip, &val->intval);
+ 		if (ret)
+@@ -385,12 +393,49 @@
+ 	return 0;
+ }
+ 
++/*
++ * gram-nixos: userspace saves charge_now at shutdown and writes it back at
++ * boot (when little time has passed), so the coulomb count survives a
++ * reboot instead of restarting from a load/charger-skewed OCV estimate.
++ */
++static int qcom_qg_set_property(struct power_supply *psy,
++				enum power_supply_property psp,
++				const union power_supply_propval *val)
++{
++	struct qcom_qg_chip *chip = power_supply_get_drvdata(psy);
++	int pct;
++
++	if (psp != POWER_SUPPLY_PROP_CHARGE_NOW)
++		return -EINVAL;
++	if (chip->cap_uah <= 0 || val->intval < 0 || val->intval > chip->cap_uah)
++		return -EINVAL;
++
++	mutex_lock(&chip->soc_lock);
++	chip->soc_uah = val->intval;
++	chip->soc_valid = true;
++	chip->cc_stamp_ms = ktime_to_ms(ktime_get_boottime());
++	pct = DIV_ROUND_CLOSEST_ULL(chip->soc_uah * 100, chip->cap_uah);
++	chip->soc_reported = pct;
++	mutex_unlock(&chip->soc_lock);
++	dev_info(chip->dev, "charge restored: %d uAh (%d%%)\n", val->intval, pct);
++	power_supply_changed(chip->batt_psy);
++	return 0;
++}
++
++static int qcom_qg_property_is_writeable(struct power_supply *psy,
++					 enum power_supply_property psp)
++{
++	return psp == POWER_SUPPLY_PROP_CHARGE_NOW;
++}
++
+ static struct power_supply_desc batt_psy_desc = {
+ 	.name = "qcom_qg",
+ 	.type = POWER_SUPPLY_TYPE_BATTERY,
+ 	.properties = qcom_qg_props,
+ 	.num_properties = ARRAY_SIZE(qcom_qg_props),
+ 	.get_property = qcom_qg_get_property,
++	.set_property = qcom_qg_set_property,
++	.property_is_writeable = qcom_qg_property_is_writeable,
+ 	.external_power_changed = qcom_qg_external_power_changed,
+ };
+ 

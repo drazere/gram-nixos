@@ -1,0 +1,44 @@
+From: gram-nixos
+Subject: [PATCH] rpmsg: glink: smem: report wakeup events for enabled edges
+
+The glink-smem IRQ is IRQF_NO_SUSPEND, so it is serviced during s2idle,
+but nothing reports a wakeup event: the system goes straight back to
+sleep and ModemManager (frozen) only sees e.g. an incoming-call
+indication at the next resume. Mark the edge device wakeup-capable (off
+by default) and report a hard wakeup event from the IRQ, so userspace
+can enable it for the modem edge only.
+
+---
+--- a/drivers/rpmsg/qcom_glink_smem.c	2026-12-02 20:23:27.434107986 +0530
++++ b/drivers/rpmsg/qcom_glink_smem.c	2026-12-02 20:24:23.007905833 +0530
+@@ -10,6 +10,7 @@
+ #include <linux/of_irq.h>
+ #include <linux/interrupt.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/mailbox_client.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/slab.h>
+@@ -205,6 +206,13 @@
+ {
+ 	struct qcom_glink_smem *smem = data;
+ 
++	/*
++	 * The IRQ is IRQF_NO_SUSPEND, so it runs in s2idle, but without a
++	 * wakeup event the system just goes back to sleep and the message
++	 * (e.g. a modem incoming-call indication) waits for the next resume.
++	 * Report one if userspace enabled wakeup for this edge.
++	 */
++	pm_wakeup_dev_event(&smem->dev, 0, true);
+ 	qcom_glink_native_rx(smem->glink);
+ 
+ 	return IRQ_HANDLED;
+@@ -312,6 +320,8 @@
+ 		dev_err(&smem->dev, "failed to request IRQ\n");
+ 		goto err_put_dev;
+ 	}
++	/* Off by default; enable per edge via power/wakeup (gram-nixos). */
++	device_set_wakeup_capable(&smem->dev, true);
+ 
+ 	smem->mbox_client.dev = &smem->dev;
+ 	smem->mbox_client.knows_txdone = true;

@@ -34,6 +34,10 @@ in
   # that matches phosh 0.54.
   nixpkgs.overlays = [
     (final: prev: {
+      # Alarms only ring while Clocks runs: keep it resident (patches/).
+      gnome-clocks = prev.gnome-clocks.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/gnome-clocks-resident-alarms.patch ];
+      });
       stevia = prev.stevia.overrideAttrs (old: {
         version = "0.54.0";
         src = final.fetchgit {
@@ -143,6 +147,19 @@ in
       "dom.w3c_touch_events.enabled" = 1;
       "browser.tabs.inTitlebar" = 1;
     };
+  };
+
+  # Start Clocks hidden at login so alarms ring even if it was never opened
+  # (resident-alarms patch above; arming the RTC across suspend: suspend.nix).
+  environment.etc."xdg/autostart/gram-clocks-alarms.desktop" = lib.mkIf isPhosh {
+    text = ''
+      [Desktop Entry]
+      Type=Application
+      Name=Clocks alarms
+      Exec=${pkgs.gnome-clocks}/bin/gnome-clocks --gapplication-service
+      NoDisplay=true
+      X-GNOME-AutoRestart=true
+    '';
   };
 
   # Backends the GNOME apps below need.

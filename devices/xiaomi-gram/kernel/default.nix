@@ -30,6 +30,10 @@ mobile-nixos.kernel-builder {
     ./patches/0004-asoc-sm8250-mono-tx-codec-dma.patch
     # Raw QSEECOM call export (fingerprint TrustZone app loader).
     ./patches/0005-firmware-qcom-scm-export-raw-qseecom-call.patch
+    # Modem (glink) messages can wake s2idle (enabled per edge from userspace).
+    ./patches/0006-rpmsg-glink-smem-wakeup-events.patch
+    # Fuel gauge: charge_now read/write (carried across reboots, battery.nix).
+    ./patches/0007-power-supply-qcom-qg-writable-charge-now.patch
   ]
   # Call audio: q6voice (CVS/CVP/MVM + voice DAI) from sdm670-mainline
   # sdm670-v6.14.5, plus LPASS codec DMA ports for this board.

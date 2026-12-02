@@ -1,0 +1,38 @@
+gram-nixos: keep GNOME Clocks resident so alarms ring.
+
+Clocks only checks alarms from its window; closing it (or never opening
+it after boot) means alarms silently never ring. Started as a service
+(session autostart, --gapplication-service) it now holds itself with a
+hidden window, and closing the window hides it instead of quitting.
+
+diff -u a/src/application.vala b/src/application.vala
+--- a/src/application.vala	2026-12-02 20:26:54.755403152 +0530
++++ b/src/application.vala	2026-12-02 20:26:54.759064234 +0530
+@@ -103,8 +103,12 @@
+     protected override void startup () {
+         base.startup ();
+ 
+-        if ((get_flags () & ApplicationFlags.IS_SERVICE) != 0)
+-            set_inactivity_timeout (10000);
++        // gram-nixos: started as a service (session autostart), stay resident
++        // with a hidden window so alarms keep ticking and ring.
++        if ((get_flags () & ApplicationFlags.IS_SERVICE) != 0) {
++            hold ();
++            ensure_window ();
++        }
+ 
+         set_accels_for_action ("win.new", { "<Control>n" });
+         set_accels_for_action ("win.help", { "F1" });
+diff -u a/src/window.vala b/src/window.vala
+--- a/src/window.vala	2026-12-02 20:26:54.755439678 +0530
++++ b/src/window.vala	2026-12-02 20:26:54.761020006 +0530
+@@ -83,6 +83,9 @@
+     public Window (Application app) {
+         Object (application: app);
+ 
++        // gram-nixos: closing hides the window (alarms are checked by it).
++        hide_on_close = true;
++
+         add_action_entries (ACTION_ENTRIES, this);
+ 
+         settings = new Settings ("org.gnome.clocks.state.window");
