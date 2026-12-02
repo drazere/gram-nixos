@@ -2,22 +2,23 @@
 # Deploy the current config to the running phone:
 #   1. build system (toplevel) + ESP on $REMOTE
 #   2. copy missing store paths to the phone
-#        default:   server -> this laptop -> phone (USB networking)
-#        --direct:  server -> phone over Tailscale (laptop not in the data path)
+#        default:   server -> phone over Tailscale (laptop not in the data path)
+#        --usb:     server -> this laptop -> phone (USB networking)
 #   3. set the system profile on the phone (stage-1 boots that profile)
 #   4. write the new ESP (kernel + stage-1) onto the phone's `cache` partition
 #   5. reboot (unless --no-reboot)
 #
-# Usage: deploy [--direct] [--no-reboot]
+# Usage: deploy [--usb] [--no-reboot]
 # Env:   REMOTE     build server           (default: div-nix@nixos-server)
-#        PHONE      phone via USB          (default: root@172.16.42.1)
-#        PHONE_TS   phone via Tailscale    (default: root@100.68.158.66, used by --direct)
+#        PHONE      phone via USB          (default: root@172.16.42.1, used by --usb)
+#        PHONE_TS   phone via Tailscale    (default: root@100.68.158.66)
 set -euo pipefail
 REMOTE="${REMOTE:-div-nix@nixos-server}"
-DIRECT=0; REBOOT=1
+DIRECT=1; REBOOT=1
 for a in "$@"; do
   case "$a" in
     --direct) DIRECT=1 ;;
+    --usb) DIRECT=0 ;;
     --no-reboot) REBOOT=0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac

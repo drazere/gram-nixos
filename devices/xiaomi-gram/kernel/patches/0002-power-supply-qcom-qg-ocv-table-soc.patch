@@ -15,6 +15,12 @@ not charging from the linked charger and the current direction) instead of
 Unknown, and forward external_power_changed so userspace sees plug/unplug
 immediately (needs "power-supplies = <&charger>" on the qgauge node).
 
+State of charge by coulomb counting: integrate the averaged battery
+current every 20 s and only nudge the count toward the OCV-table estimate
+when lightly loaded (fully after a long gap, e.g. suspend, when the battery
+has rested). A voltage-only estimate sags under load and made the
+percentage plunge. Charge termination at the float voltage sets 100%.
+
 Use the QG block's real current scale: PM6150 has the 10 A ADC (PERPH_SUBTYPE
 0x4, 305.176 uA/LSB); the driver assumed 152.588 uA/LSB, so all currents
 read half the real value.
@@ -36,7 +42,17 @@ show "discharging" while charging.
  #include <linux/init.h>
  #include <linux/kernel.h>
  #include <linux/module.h>
-@@ -24,10 +26,14 @@
+@@ -13,6 +15,9 @@
+ #include <linux/platform_device.h>
+ #include <linux/power_supply.h>
+ #include <linux/regmap.h>
++#include <linux/workqueue.h>
++#include <linux/devm-helpers.h>
++#include <linux/ktime.h>
+ 
+ /* BATT offsets */
+ #define QG_S2_NORMAL_AVG_V_DATA0_REG	0x80 /* 2-byte 0x80-0x81 */
+@@ -24,10 +29,14 @@
  #define QG_SDAM_OCV_OFFSET		0x4c /* 4-byte 0x4c-0x4f */
  #define QG_SDAM_LEARNED_CAPACITY_OFFSET	0x68 /* 2-byte 0x68-0x69 */
  
@@ -51,7 +67,7 @@ show "discharging" while charging.
  
  	struct iio_channel *batt_therm_chan;
  
-@@ -35,6 +41,12 @@
+@@ -35,6 +44,15 @@
  
  	struct power_supply *batt_psy;
  	struct power_supply_battery_info *batt_info;
@@ -60,11 +76,14 @@ show "discharging" while charging.
 +	struct mutex soc_lock;
 +	bool soc_valid;
 +	int soc_reported;
-+	unsigned long soc_stamp;
++	s64 soc_uah;		/* remaining charge (coulomb count) */
++	s64 cap_uah;
++	s64 cc_stamp_ms;
++	struct delayed_work cc_work;
  };
  
  static int qcom_qg_get_current(struct qcom_qg_chip *chip, u8 offset, int *val)
-@@ -50,7 +62,7 @@
+@@ -50,7 +68,7 @@
  	}
  
  	temp = (s16)(readval[1] << 8 | readval[0]);
@@ -73,7 +92,7 @@ show "discharging" while charging.
  
  	return 0;
  }
-@@ -72,11 +84,8 @@
+@@ -72,11 +90,8 @@
  	return 0;
  }
  
@@ -87,71 +106,129 @@ show "discharging" while charging.
  {
  	int ret, voltage_now;
  	int voltage_min = chip->batt_info->voltage_min_design_uv;
-@@ -100,6 +109,116 @@
+@@ -100,6 +115,174 @@
  	return 0;
  }
  
-+#define QG_SOC_STEP_INTERVAL	(20 * HZ)
++#define QG_CC_INTERVAL_MS	20000
++#define QG_CC_GAP_MS		(5 * 60 * 1000)	/* longer: missed samples (suspend) */
++#define QG_CC_RELAX_UA		300000		/* no OCV correction above this */
++#define QG_CC_GAIN_PPM		10000		/* correction per sample at 0 A (1%) */
++#define QG_CC_FULL_MARGIN_UV	30000
++#define QG_CC_FULL_TERM_UA	150000
 +
-+/*
-+ * gram-nixos: OCV-table based state of charge.
-+ *
-+ * The averaged terminal voltage sags under load and rises while charging,
-+ * so first estimate the open-circuit voltage with the battery's internal
-+ * resistance (OCV = V + I * R, I positive when discharging), then map it to
-+ * a percentage with the battery profile's ocv-capacity-table (from the
-+ * vendor QG profile). The reported value is smoothed: it never rises while
-+ * discharging, never falls while charging, and approaches the target in
-+ * steps at most every QG_SOC_STEP_INTERVAL.
-+ */
-+static int qcom_qg_get_capacity(struct qcom_qg_chip *chip, int *val)
++/* Percentage from the OCV table, or -1 without one. */
++static int qcom_qg_ocv_soc(struct qcom_qg_chip *chip, int voltage_avg,
++			   int current_avg)
 +{
 +	struct power_supply_battery_info *info = chip->batt_info;
-+	int ret, voltage_avg, current_avg, temp_mdegc, temp_c = 25;
-+	int r_uohm, target, diff, step;
++	int temp_mdegc, temp_c = 25, r_uohm, soc;
 +	s64 ocv;
 +
 +	if (!info->ocv_table_size[0] || !info->ocv_table[0])
-+		return qcom_qg_get_capacity_linear(chip, val);
++		return -1;
++	if (!iio_read_channel_processed(chip->batt_therm_chan, &temp_mdegc))
++		temp_c = temp_mdegc / 1000;
++	r_uohm = max(info->factory_internal_resistance_uohm, 0);
++	ocv = voltage_avg + div_s64((s64)current_avg * r_uohm, 1000000);
++	soc = power_supply_batinfo_ocv2cap(info, (int)ocv, temp_c);
++	return soc < 0 ? -1 : clamp(soc, 0, 100);
++}
++
++/*
++ * gram-nixos: state of charge by coulomb counting.
++ *
++ * The remaining charge is integrated from the averaged battery current
++ * every QG_CC_INTERVAL_MS. The OCV table (OCV = V + I * R) only corrects the
++ * count slowly, and only when the battery is lightly loaded: a voltage-only
++ * estimate sags under load (more than I * R predicts), which made the
++ * percentage plunge and never come back. After a long gap (suspend: the
++ * work doesn't run) the battery has rested, so the OCV estimate is trusted
++ * fully then. Charge termination at the float voltage sets 100%.
++ */
++static void qcom_qg_cc_update(struct qcom_qg_chip *chip)
++{
++	struct power_supply_battery_info *info = chip->batt_info;
++	int ret, voltage_avg, current_avg, ocv_soc, pct, supplied;
++	s64 now_ms, dt_ms, ocv_uah, gain_ppm, cap = chip->cap_uah;
++
++	if (!info || cap <= 0)
++		return;	/* still probing */
 +
 +	ret = qcom_qg_get_voltage(chip, QG_S2_NORMAL_AVG_V_DATA0_REG,
 +				  &voltage_avg);
++	if (!ret)
++		ret = qcom_qg_get_current(chip, QG_S2_NORMAL_AVG_I_DATA0_REG,
++					  &current_avg);	/* + = discharging */
 +	if (ret)
-+		return ret;
-+	ret = qcom_qg_get_current(chip, QG_S2_NORMAL_AVG_I_DATA0_REG,
-+				  &current_avg);
-+	if (ret)
-+		return ret;
-+	if (!iio_read_channel_processed(chip->batt_therm_chan, &temp_mdegc))
-+		temp_c = temp_mdegc / 1000;
++		return;
 +
-+	r_uohm = info->factory_internal_resistance_uohm > 0 ?
-+		 info->factory_internal_resistance_uohm : 0;
-+	ocv = voltage_avg + div_s64((s64)current_avg * r_uohm, 1000000);
-+
-+	target = power_supply_batinfo_ocv2cap(info, (int)ocv, temp_c);
-+	if (target < 0)
-+		return qcom_qg_get_capacity_linear(chip, val);
-+	target = clamp(target, 0, 100);
++	ocv_soc = qcom_qg_ocv_soc(chip, voltage_avg, current_avg);
++	if (ocv_soc < 0) {
++		qcom_qg_get_capacity_linear(chip, &ocv_soc);
++	}
++	ocv_uah = div_s64(cap * ocv_soc, 100);
++	now_ms = ktime_to_ms(ktime_get_boottime());
 +
 +	mutex_lock(&chip->soc_lock);
 +	if (!chip->soc_valid) {
-+		chip->soc_reported = target;
-+		chip->soc_stamp = jiffies;
++		chip->soc_uah = ocv_uah;
 +		chip->soc_valid = true;
-+	} else if (time_after(jiffies, chip->soc_stamp + QG_SOC_STEP_INTERVAL)) {
-+		diff = target - chip->soc_reported;
-+		/* Catch up faster when far off, but never jump. */
-+		step = max(1, abs(diff) / 5);
-+		if (diff > 0 && current_avg <= 0)	/* charging or idle */
-+			chip->soc_reported += min(step, diff);
-+		else if (diff < 0 && current_avg >= 0)	/* discharging or idle */
-+			chip->soc_reported -= min(step, -diff);
-+		chip->soc_stamp = jiffies;
++	} else {
++		dt_ms = now_ms - chip->cc_stamp_ms;
++		if (dt_ms > QG_CC_GAP_MS) {
++			gain_ppm = abs(current_avg) < QG_CC_RELAX_UA ?
++				   1000000 : 500000;
++		} else {
++			chip->soc_uah -= div_s64((s64)current_avg * dt_ms,
++						 3600000);
++			gain_ppm = abs(current_avg) >= QG_CC_RELAX_UA ? 0 :
++				   div_s64((s64)QG_CC_GAIN_PPM *
++					   (QG_CC_RELAX_UA - abs(current_avg)),
++					   QG_CC_RELAX_UA);
++		}
++		chip->soc_uah += div_s64((ocv_uah - chip->soc_uah) * gain_ppm,
++					 1000000);
 +	}
-+	*val = chip->soc_reported;
-+	mutex_unlock(&chip->soc_lock);
 +
++	supplied = power_supply_am_i_supplied(chip->batt_psy);
++	if (supplied > 0 && info->constant_charge_voltage_max_uv > 0 &&
++	    voltage_avg >= info->constant_charge_voltage_max_uv -
++			   QG_CC_FULL_MARGIN_UV &&
++	    abs(current_avg) < QG_CC_FULL_TERM_UA)
++		chip->soc_uah = cap;
++
++	chip->soc_uah = clamp_t(s64, chip->soc_uah, 0, cap);
++	chip->cc_stamp_ms = now_ms;
++	pct = DIV_ROUND_CLOSEST_ULL(chip->soc_uah * 100, cap);
++	if (pct != chip->soc_reported) {
++		chip->soc_reported = pct;
++		mutex_unlock(&chip->soc_lock);
++		power_supply_changed(chip->batt_psy);
++		return;
++	}
++	mutex_unlock(&chip->soc_lock);
++}
++
++static void qcom_qg_cc_work(struct work_struct *work)
++{
++	struct qcom_qg_chip *chip = container_of(to_delayed_work(work),
++						 struct qcom_qg_chip, cc_work);
++
++	qcom_qg_cc_update(chip);
++	queue_delayed_work(system_power_efficient_wq, &chip->cc_work,
++			   msecs_to_jiffies(QG_CC_INTERVAL_MS));
++}
++
++static int qcom_qg_get_capacity(struct qcom_qg_chip *chip, int *val)
++{
++	if (!chip->batt_info || chip->cap_uah <= 0)
++		return -EAGAIN;
++	if (!chip->soc_valid)
++		qcom_qg_cc_update(chip);
++	if (!chip->soc_valid)
++		return qcom_qg_get_capacity_linear(chip, val);
++	*val = chip->soc_reported;
 +	return 0;
 +}
 +
@@ -204,7 +281,7 @@ show "discharging" while charging.
  static enum power_supply_property qcom_qg_props[] = {
  	POWER_SUPPLY_PROP_STATUS,
  	POWER_SUPPLY_PROP_TECHNOLOGY,
-@@ -125,7 +244,9 @@
+@@ -125,7 +308,9 @@
  
  	switch (psp) {
  	case POWER_SUPPLY_PROP_STATUS:
@@ -215,7 +292,7 @@ show "discharging" while charging.
  		break;
  	case POWER_SUPPLY_PROP_TECHNOLOGY:
  		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
-@@ -158,12 +279,18 @@
+@@ -158,12 +343,18 @@
  				QG_LAST_ADC_I_DATA0_REG, &val->intval);
  		if (ret)
  			return ret;
@@ -234,7 +311,7 @@ show "discharging" while charging.
  		break;
  	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
  		val->intval = chip->batt_info->charge_full_design_uah;
-@@ -200,6 +327,7 @@
+@@ -200,6 +391,7 @@
  	.properties = qcom_qg_props,
  	.num_properties = ARRAY_SIZE(qcom_qg_props),
  	.get_property = qcom_qg_get_property,
@@ -242,7 +319,7 @@ show "discharging" while charging.
  };
  
  static int qcom_qg_probe(struct platform_device *pdev)
-@@ -207,12 +335,14 @@
+@@ -207,12 +399,14 @@
  	struct qcom_qg_chip *chip;
  	struct power_supply_config psy_cfg = {};
  	int ret;
@@ -257,7 +334,7 @@ show "discharging" while charging.
  
  	/* Regmap */
  	chip->regmap = dev_get_regmap(chip->dev->parent, NULL);
-@@ -226,6 +356,16 @@
+@@ -226,6 +420,16 @@
  		return dev_err_probe(chip->dev, ret,
  				     "Couldn't read base address\n");
  
@@ -274,3 +351,18 @@ show "discharging" while charging.
  	/* ADC for thermal channel */
  	chip->batt_therm_chan = devm_iio_channel_get(chip->dev, "batt-therm");
  	if (IS_ERR(chip->batt_therm_chan))
+@@ -254,6 +458,14 @@
+ 		return dev_err_probe(chip->dev, ret,
+ 				     "Failed to get battery info\n");
+ 
++	chip->cap_uah = chip->batt_info->charge_full_design_uah > 0 ?
++			chip->batt_info->charge_full_design_uah : 5000000;
++	ret = devm_delayed_work_autocancel(chip->dev, &chip->cc_work,
++					   qcom_qg_cc_work);
++	if (ret)
++		return ret;
++	queue_delayed_work(system_power_efficient_wq, &chip->cc_work, 0);
++
+ 	platform_set_drvdata(pdev, chip);
+ 
+ 	return 0;

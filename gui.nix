@@ -86,6 +86,18 @@ in
     };
   };
 
+  # WirePlumber's camera monitors keep the camss subdevices open, which
+  # holds the camera ISP power domains (titan_top/ife_0) and the camera
+  # sensor/actuator rails on. No camera app here, so don't monitor cameras.
+  services.pipewire.wireplumber.extraConfig."90-no-camera-monitor" = {
+    "wireplumber.profiles" = {
+      main = {
+        "monitor.libcamera" = "disabled";
+        "monitor.v4l2" = "disabled";
+      };
+    };
+  };
+
   # Phone calls (GNOME Calls) and SMS/MMS (Chatty), via ModemManager.
   programs.calls.enable = true;
   # Chatty depends on olm (Matrix E2EE library) which nixpkgs marks insecure
