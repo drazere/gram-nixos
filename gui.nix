@@ -1,10 +1,15 @@
-# User + Phosh (GNOME's mobile shell). Based on mobile-nixos examples/phosh.
+# User + phone shell. Phosh (GNOME's mobile shell, default) or Plasma Mobile:
+# set gram.gui.shell (option + Plasma Mobile bits in gui-plasma.nix).
+# Based on mobile-nixos examples/phosh.
 { config, lib, pkgs, ... }:
 
 let
   user = "divay";
+  isPhosh = config.gram.gui.shell == "phosh";
 in
 {
+  imports = [ ./gui-plasma.nix ];
+
   users.users.${user} = {
     isNormalUser = true;
     # Phosh's lock screen unlocks with this; numeric is easiest on the keypad.
@@ -18,7 +23,7 @@ in
   users.users.root.openssh.authorizedKeys.keyFiles = [ ./keys/divay.pub ./keys/nixos-server.pub ];
 
   services.xserver.desktopManager.phosh = {
-    enable = true;
+    enable = isPhosh;
     inherit user;
     group = "users";
   };
@@ -104,7 +109,7 @@ in
   };
 
   # Phone calls (GNOME Calls) and SMS/MMS (Chatty), via ModemManager.
-  programs.calls.enable = true;
+  programs.calls.enable = isPhosh;
   # Chatty depends on olm (Matrix E2EE library) which nixpkgs marks insecure
   # (deprecated, known side-channel issues). Only Chatty's Matrix support
   # uses it; it's needed here for SMS/MMS. Don't add Matrix accounts to Chatty.
@@ -129,12 +134,41 @@ in
   documentation.nixos.enable = false;                   # NixOS manual + options docs
   hardware.sensor.iio.enable = true;
 
+  # Browser. Touch: pixel-precise scrolling and pinch-zoom on Wayland.
+  programs.firefox = {
+    enable = true;
+    preferences = {
+      "apz.allow_zooming" = true;
+      "apz.allow_double_tap_zooming" = true;
+      "dom.w3c_touch_events.enabled" = 1;
+      "browser.tabs.inTitlebar" = 1;
+    };
+  };
+
+  # Backends the GNOME apps below need.
+  services.gnome.evolution-data-server.enable = isPhosh;  # Calendar, Contacts
+  services.geoclue2.enable = true;                     # Weather, Maps, Clocks
+  services.gvfs.enable = true;                         # Files (trash, MTP, ...)
+
   environment.systemPackages = with pkgs; [
-    gnome-console
-    gnome-software
     alsa-utils   # amixer/aplay/speaker-test for audio debugging
     zenmap       # nmap + GUI
+  ] ++ lib.optionals isPhosh [
+    gnome-console
+    gnome-software
     chatty       # SMS/MMS
-    # epiphany  # pulls webkitgtk (huge); add back later
+    # Everyday apps (adaptive GNOME/libadwaita apps, fit the phone screen).
+    gnome-control-center   # Settings (Wi-Fi, mobile network, sound, ...)
+    phosh-mobile-settings  # Phosh-specific settings (OSK, lock screen, ...)
+    gnome-contacts
+    gnome-clocks           # alarms, timers, stopwatch
+    gnome-calculator
+    gnome-weather
+    gnome-maps
+    gnome-calendar
+    nautilus               # Files
+    gnome-text-editor
+    loupe                  # Image viewer
+    amberol                # Music player
   ];
 }
