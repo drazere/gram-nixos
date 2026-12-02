@@ -257,16 +257,25 @@ static void irq_drain(void)
 		;
 }
 
-/* Wait until the IRQ line is high (level or rising edge). 1 = high, 0 = timeout. */
+/* Set by a daemon: readable = abort the current wait (see fpc-fprintd). */
+static int fpc_cancel_fd = -1;
+
+/*
+ * Wait until the IRQ line is high (level or rising edge).
+ * 1 = high, 0 = timeout, -1 = cancelled.
+ */
 static int irq_wait(int timeout_ms)
 {
-	struct pollfd p = { .fd = gfd_irq, .events = POLLIN };
+	struct pollfd p[2] = { { .fd = gfd_irq, .events = POLLIN },
+			       { .fd = fpc_cancel_fd, .events = POLLIN } };
 	struct gpio_v2_line_event ev;
 
 	if (irq_level())
 		return 1;
-	if (poll(&p, 1, timeout_ms) <= 0)
+	if (poll(p, fpc_cancel_fd >= 0 ? 2 : 1, timeout_ms) <= 0)
 		return irq_level();
+	if (p[1].revents & POLLIN)
+		return -1;
 	if (read(gfd_irq, &ev, sizeof(ev)) < 0)
 		return irq_level();
 	return 1;
@@ -306,9 +315,14 @@ static int wait_finger_down(void)
 		return -1;
 	}
 	irq_drain();
-	while (!irq_wait(1000))
-		;
-	return 0;
+	for (;;) {
+		int r = irq_wait(1000);
+
+		if (r < 0)
+			return -2;	/* cancelled */
+		if (r)
+			return 0;
+	}
 }
 
 static void wait_finger_lost(void)
@@ -317,7 +331,8 @@ static void wait_finger_lost(void)
 		if (cmd(G_SENSOR, S_ARM_LOST, 0))
 			return;
 		irq_drain();
-		irq_wait(300);
+		if (irq_wait(300) < 0)
+			return;
 		if (cmd(G_SENSOR, S_CHECK_LOST, 0) == 1)
 			return;
 	}
@@ -342,8 +357,10 @@ static int32_t touch_and_capture(void)
 	int32_t st = 0;
 
 	for (int t = 0; t < 4; t++) {
-		if (wait_finger_down())
-			return -1;
+		int w = wait_finger_down();
+
+		if (w)
+			return w;
 		st = capture();
 		if (st != 1)	/* 1: not qualified, retry */
 			break;
@@ -621,6 +638,7 @@ static int do_identify(const char *db)
 	return match ? 0 : 3;
 }
 
+#ifndef FPC_NO_MAIN
 int main(int argc, char **argv)
 {
 	const char *db;
@@ -651,3 +669,4 @@ int main(int argc, char **argv)
 		ret = 2;
 	return ret;
 }
+#endif /* FPC_NO_MAIN */
