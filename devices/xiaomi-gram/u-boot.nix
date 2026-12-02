@@ -158,7 +158,8 @@ EOF
       -o $out/u-boot.img
   '';
 
-  u-boot = mkUBoot { };
+  # Call audio with the pre-2.3 CVD protocol (2.3 hung calls in "dialing").
+  u-boot = mkUBoot { voice = "legacy"; };
   u-boot-debug = mkUBoot { debug = true; };
   u-boot-ums = mkUBoot { ums = true; };
   # Call-audio test builds (flash with scripts/flash-uboot-live).
