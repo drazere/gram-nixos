@@ -7,8 +7,10 @@
 #     (their up/down_rate_limit_us) -> keep it short so clocks ramp quickly.
 #   - schedtune boosts / cpu_boost input boost / msm_thermal / maple don't exist
 #     in mainline (uclamp, thermal zones and mq-deadline/none replace them).
+# Screen on: uclamp.min boost for the UI (phoc/phosh), see ui_boost.
 # Plus the requested screen-off policy: when the display is off, take cpu1-7
-# offline and cap cpu0 low; bring everything back when it turns on.
+# offline and cap cpu0 low; bring everything back when it turns on. A/B test
+# 2026-12-03, screen off: parked 438 mW vs all cores online under EAS 470 mW.
 { config, lib, pkgs, ... }:
 
 let
@@ -61,8 +63,23 @@ let
       log "screen on: all cores online, full range"
     }
 
+    # Screen-on UI boost (like Android's top-app boost): schedutil only ramps
+    # after load shows up; a uclamp.min floor on the compositor (phoc) and
+    # shell (phosh) gets touch/scroll frames out at once while apps and
+    # background work stay on plain schedutil/EAS. Per task (uclampset):
+    # phosh's cgroup has no cpu controller, and a task's min is only bounded
+    # by its group's max.
+    UI_MIN=256          # of 1024 (25 %)
+    boosted=""
+    ui_boost() { # $1 = uclamp.min
+      for n in phoc phosh; do
+        for pid in $(pidof $n); do uclampset -m "$1" -a -p "$pid" >/dev/null 2>&1; done
+      done
+    }
+
     parked() {
       echo "$LOW" > $P0/scaling_max_freq
+      ui_boost 0; boosted=""
       set_cpus_online 0
       log "screen off: cpu0 only, max $LOW kHz"
     }
@@ -99,6 +116,10 @@ let
       if screen_on; then
         off_since=0
         [ "$state" = on ] || { awake; state=on; }
+        pids=$(pidof phoc phosh)
+        if [ "$pids" != "$boosted" ]; then
+          ui_boost $UI_MIN; boosted=$pids; log "ui boost $UI_MIN: $pids"
+        fi
       else
         now=$(cut -d. -f1 /proc/uptime)
         [ "$off_since" -gt 0 ] || off_since=$now
@@ -114,7 +135,7 @@ in
   systemd.services.gram-cpu-policy = {
     description = "CPU policy: full speed when the screen is on, one slow core when off";
     wantedBy = [ "multi-user.target" ];
-    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused ];
+    path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.util-linux pkgs.procps ];
     serviceConfig = {
       ExecStart = script;
       Restart = "always";
