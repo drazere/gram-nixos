@@ -44,6 +44,13 @@
 
   # --- Cellular: ModemManager over QMI/QRTR (built with qrtr in nixpkgs) ---
   networking.modemmanager.enable = true;
+  # Start ModemManager at boot in its own right (it was only pulled in via
+  # D-Bus activation, so nothing restarted it after a stop) and keep it up.
+  systemd.services.ModemManager = {
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig.Restart = "always";
+    serviceConfig.RestartSec = 3;
+  };
 
   # Qualcomm modems often don't provision the SIM application by themselves;
   # activate the primary GW provisioning session on the first present card
