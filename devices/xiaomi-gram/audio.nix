@@ -48,7 +48,11 @@ in
       set_ctl() { amixer -q -c0 cset "name=$1" "$2" || echo "failed: $1"; }
       # values from ucm2/Xiaomi/miatoll/miatoll.conf BootSequence
       set_ctl "ASI1 Sel" LeftRightDiv2
-      set_ctl "Digital Volume Control" 109
+      set_ctl "Digital Volume Control" 110
+      # TAS2562 analog gain: chip default 16 (16.5 dB); +2 dB. Not maxed (28):
+      # there is no speaker protection (Android's smart-amp algorithm on the
+      # DSP) here.
+      set_ctl "Amp Gain Volume" 20
       set_ctl "HPHL Volume" 2
       set_ctl "HPHR Volume" 2
       set_ctl "RX_RX0 Digital Volume" 84
@@ -61,6 +65,68 @@ in
       Type = "oneshot";
       RemainAfterExit = true;
     };
+  };
+
+  # Speaker DSP (stock MIUI gets its loudness from smart-amp processing on
+  # the DSP, not from the amp gain): high-pass the bass the small speaker
+  # can't reproduce, compress + make-up gain, then a -1 dB look-ahead
+  # limiter so nothing clips. A WirePlumber smart filter, so it only sits in
+  # front of the speaker sink; headphones stay untouched.
+  services.pipewire.extraConfig.pipewire."60-speaker-dsp" = {
+    "context.modules" = [{
+      name = "libpipewire-module-filter-chain";
+      args = {
+        "node.description" = "Speaker";
+        "media.name" = "Speaker DSP";
+        "filter.graph" = {
+          nodes = [
+            { type = "builtin"; name = "hp"; label = "bq_highpass";
+              control = { Freq = 200.0; Q = 0.707; }; }
+            { type = "ladspa"; name = "comp"; label = "sc4m";
+              plugin = "${pkgs.ladspaPlugins}/lib/ladspa/sc4m_1916.so";
+              control = {
+                "RMS/peak" = 0.3;
+                "Attack time (ms)" = 5.0;
+                "Release time (ms)" = 150.0;
+                "Threshold level (dB)" = -20.0;
+                "Ratio (1:n)" = 3.0;
+                "Knee radius (dB)" = 6.0;
+                "Makeup gain (dB)" = 9.0;
+              }; }
+            { type = "ladspa"; name = "lim"; label = "fastLookaheadLimiter";
+              plugin = "${pkgs.ladspaPlugins}/lib/ladspa/fast_lookahead_limiter_1913.so";
+              control = {
+                "Input gain (dB)" = 0.0;
+                "Limit (dB)" = -1.0;
+                "Release time (s)" = 0.1;
+              }; }
+          ];
+          links = [
+            { output = "hp:Out"; input = "comp:Input"; }
+            { output = "comp:Output"; input = "lim:Input 1"; }
+          ];
+          inputs = [ "hp:In" ];
+          outputs = [ "lim:Output 1" ];
+        };
+        "capture.props" = {
+          "node.name" = "speaker_dsp";
+          "media.class" = "Audio/Sink";
+          "audio.channels" = 1;
+          "audio.position" = [ "MONO" ];
+          "filter.smart" = true;
+          "filter.smart.name" = "speaker-dsp";
+          "filter.smart.target" = {
+            "node.name" = "alsa_output.platform-sound.HiFi__Speaker__sink";
+          };
+        };
+        "playback.props" = {
+          "node.name" = "speaker_dsp_output";
+          "node.passive" = true;
+          "audio.channels" = 1;
+          "audio.position" = [ "MONO" ];
+        };
+      };
+    }];
   };
 
   # Crackling on the Qualcomm q6asm path: PipeWire's default small periods

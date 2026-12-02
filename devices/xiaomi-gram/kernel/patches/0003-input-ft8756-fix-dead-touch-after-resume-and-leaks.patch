@@ -1,0 +1,177 @@
+From: gram-nixos
+Subject: [PATCH] Input: ft8756 - fix dead touch after resume, races and leaks
+
+Touch was often dead or dropping taps for a while after the screen came
+on (corners "unresponsive", 5-40 s delay):
+
+- The firmware-recovery and retry delays were raw jiffies
+  (schedule_delayed_work(.., 40000)); at HZ=1000 a chip reset left touch
+  dead for 40 s. Use 1 s.
+- The download work used disable_irq_nosync(), so the threaded IRQ handler
+  could read touch data while firmware was being written. Wait for it
+  (disable_irq()).
+- 0xEF/0xFF data right after a download is the app firmware still booting;
+  ignore it for 500 ms instead of starting another "recovery" (with a short
+  recovery delay that looped forever). Recovery is rate-limited: after 3 in
+  30 s it falls back to the old 40 s delay.
+
+Also:
+- every SPI read/write devm-allocated its buffers (never freed until
+  unbind); the read path's tx buffer was 4 bytes but sent txlen bytes
+  (out-of-bounds read). Use kzalloc/kfree with full-size buffers.
+- ft8756_dpram_write() devm-allocated a 32 KiB buffer per call (twice per
+  screen-on). Free it.
+- the error path kfree()d devm_kmemdup() memory; use devm_kfree().
+
+---
+--- a/drivers/input/touchscreen/ft8756.c
++++ b/drivers/input/touchscreen/ft8756.c
+@@ -95,6 +95,9 @@
+ 	struct drm_panel_follower panel_follower;
+ 
+ 	struct delayed_work work;
++	unsigned long fw_loaded_at;	/* jiffies of the last firmware start */
++	unsigned long recover_window;	/* start of the recovery rate window */
++	unsigned int recover_count;
+ 
+ 	struct firmware fw_entry; /* containing request fw data */
+ 	const char *firmware_path;
+@@ -109,12 +112,13 @@
+     int ret;
+     u32 datalen = len - 1;
+     u32 txlen = 0;
+-    u8 *txBuf = devm_kzalloc(dev, len + 9, GFP_KERNEL);
+-    if (!txBuf)
+-		return -ENOMEM;
+-    u8 *rxBuf = devm_kzalloc(dev, len + 9, GFP_KERNEL);
+-    if (!rxBuf)
++    u8 *txBuf = kzalloc(len + 9, GFP_KERNEL);
++    u8 *rxBuf = kzalloc(len + 9, GFP_KERNEL);
++    if (!txBuf || !rxBuf) {
++		kfree(txBuf);
++		kfree(rxBuf);
+ 		return -ENOMEM;
++    }
+ 
+     txBuf[txlen++] = ((u8*)data)[0];
+     txBuf[txlen++] = WRITE_CMD;
+@@ -154,6 +158,8 @@
+     }
+ 
+     usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 100);
++	kfree(txBuf);
++	kfree(rxBuf);
+ 	return ret;
+ }
+ 
+@@ -165,12 +171,13 @@
+ 	struct spi_device *spi = to_spi_device((struct device *)dev);
+     int ret, i, j;
+     u32 txlen = 0;
+-    u8 *txBuf = devm_kzalloc(dev, 4, GFP_KERNEL);
+-    if (!txBuf)
+-		return -ENOMEM;
+-    u8 *rxBuf = devm_kzalloc(dev, val_size + 9, GFP_KERNEL);
+-    if (!rxBuf)
++    u8 *txBuf = kzalloc(val_size + 9, GFP_KERNEL);
++    u8 *rxBuf = kzalloc(val_size + 9, GFP_KERNEL);
++    if (!txBuf || !rxBuf) {
++		kfree(txBuf);
++		kfree(rxBuf);
+ 		return -ENOMEM;
++    }
+     u32 dp = 0;
+     u16 crc = 0xFFFF;
+ 
+@@ -224,6 +231,8 @@
+     }
+ 
+     usleep_range(CS_HIGH_DELAY, CS_HIGH_DELAY + 100);
++	kfree(txBuf);
++	kfree(rxBuf);
+ 	return ret;
+ }
+ 
+@@ -355,6 +364,9 @@
+         if((point[i] != 0xEF && point[i] != 0xFF))
+             break;
+ 
++        /* Normal while the app firmware boots after a download. */
++        if (time_before(jiffies, ts->fw_loaded_at + msecs_to_jiffies(500)))
++            goto exit;
+         ts->status |= FT8756_STATUS_DOWNLOAD_RECOVER;
+         goto exit;
+     }
+@@ -417,7 +429,14 @@
+ 
+     if (ts->status & FT8756_STATUS_DOWNLOAD_RECOVER) {
+ 		ts->status &= ~FT8756_STATUS_DOWNLOAD_RECOVER;
+-		schedule_delayed_work(&ts->work, 40000);
++		/* Reload quickly, but never loop: after 3 recoveries in 30 s
++		 * fall back to the old 40 s delay. */
++		if (time_after(jiffies, ts->recover_window + 30 * HZ)) {
++			ts->recover_window = jiffies;
++			ts->recover_count = 0;
++		}
++		schedule_delayed_work(&ts->work,
++			msecs_to_jiffies(++ts->recover_count <= 3 ? 1000 : 40000));
+ 	}
+ 
+ 	return IRQ_HANDLED;
+@@ -501,7 +520,7 @@
+     u16 eccTP, ecc;
+     u8 *cmd;
+ 
+-    cmd = devm_kzalloc(ts->dev, packet_size + 7, GFP_KERNEL);
++    cmd = kzalloc(packet_size + 7, GFP_KERNEL);
+     if (cmd == NULL) {
+ 		dev_err(ts->dev, "%s: kzalloc for cmd failed!\n", __func__);
+ 		return -ENOMEM;
+@@ -556,6 +575,7 @@
+     }
+ 
+ exit:
++    kfree(cmd);
+     return ret;
+ }
+ 
+@@ -640,7 +660,7 @@
+     goto exit;
+ 
+ release_fw:
+-	kfree(ts->fw_entry.data);
++	devm_kfree(ts->dev, (void *)ts->fw_entry.data);
+ 	ts->fw_entry.data = NULL;
+ 	ts->fw_entry.size = 0;
+ exit:
+@@ -653,22 +673,26 @@
+     /* Disable power management runtime for the device */
+ 	pm_runtime_disable(ts->dev);
+ 
+-	/* Disable the touch screen IRQ to prevent further interrupts */
+-	disable_irq_nosync(ts->irq);
++	/* Disable the IRQ and wait for a running handler: a touch read during
++	 * the download returns garbage and triggers a bogus recovery. */
++	disable_irq(ts->irq);
+ 
+ 	/* Cancel any pending delayed work */
+ 	cancel_delayed_work(&ts->work);
+ 
+     _ft8756_download_firmware(ts);
+ 
++	if (ts->status & FT8756_STATUS_DOWNLOAD_COMPLETE)
++		ts->fw_loaded_at = jiffies;
++
+     /* Enable touch screen IRQ and power management runtime */
+     enable_irq(ts->irq);
+ 	pm_runtime_enable(ts->dev);
+ 
+-	/* If the download is not complete, reschedule the delayed work after 4000ms */
++	/* If the download is not complete, reschedule the delayed work after 1 s */
+     if (!(ts->status & FT8756_STATUS_DOWNLOAD_COMPLETE)) {
+ 		cancel_delayed_work(&ts->work);
+-		schedule_delayed_work(&ts->work, 4000);
++		schedule_delayed_work(&ts->work, msecs_to_jiffies(1000));
+ 	}
+ }
+ 

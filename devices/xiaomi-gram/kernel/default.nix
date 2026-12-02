@@ -24,6 +24,8 @@ mobile-nixos.kernel-builder {
     ./patches/0001-power-supply-qcom-smbx-SMB5-and-PM6150.patch
     # Fuel gauge: OCV-table state of charge (battery profile in DT).
     ./patches/0002-power-supply-qcom-qg-ocv-table-soc.patch
+    # Touchscreen: dead touch after screen-on (jiffies/ms bug, IRQ race), leaks.
+    ./patches/0003-input-ft8756-fix-dead-touch-after-resume-and-leaks.patch
   ];
 
   # drm/msm generates headers with python
