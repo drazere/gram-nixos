@@ -69,6 +69,29 @@ Findings:
 - `get_build_info` returned JSON: FPC debug build 2019-12-31,
   ENGINEERING/SENSORTEST/NAVIGATION true.
 
+### Sensor identified: FPC (2026-12-02)
+
+No DT or kernel driver needed for bring-up: the sensor rail is PM6150 L10
+(1.8 V, already always-on for BT UART/codec), and GPIO 90 (IRQ) / 91 (reset) on
+TLMM (`gpiochip2`) are not TZ-reserved (reserved: 0-3, 34-37, 59-62; 0-3 is
+likely the TZ-owned SPI SE). Sequence:
+
+```
+gpioset -z -c gpiochip2 -C fpc-reset 91=1   # release reset -> GPIO 90 goes high
+Z=$(printf '0%.0s' $(seq 120))
+qseecom-cli sendmod 5 00100000$Z 64 0a00000000000000 0x70 4 wl  # sensor_command(0): init -> 0
+qseecom-cli sendmod 5 00100000$Z 64 0a00000006000000 0x70 4 wl  # sensor_command(6): OTP
+```
+
+OTP answer: hwid `0x1811` (device id 0x18xx, fab 1, rev 1), lot `S25711`,
+date `2020-02-20` -> **FPC sensor, this unit has no Goodix**.
+`fpc_tee_get_sensor_info` (`{6, 2}`) returns `0x0023`, `0x00a0`.
+
+TA command framing: `sensor_command(sub)` = shm `{u32 10, u32 sub, payload...}`
+(0x70 bytes, fpc_tee_init's shared buffer); HAL `fpc_tee_sensor_init` sends
+sub 0, sets up the IRQ, then sub 5. TA status in `rsp[0]` (negative = error;
+bits 26-30 / 20-25 encode a module/code pair, see `sensor_command`).
+
 ## What's missing on mainline
 
 1. ~~**TA loading in the kernel.**~~ Done (above). Mainline `qcom_scm`/`qcom_qseecom` only look up
@@ -77,8 +100,8 @@ Findings:
    contiguous memory, and `send_modified_cmd` needs the shared buffer's
    physical address patched into the request. Downstream `drivers/misc/qseecom.c`
    (GPL, in the LineageOS kernel) shows the exact SCM calls.
-2. **fpc1020 platform device**: DT node + small driver for GPIOs/regulators/IRQ
-   (or reuse the downstream one).
+2. ~~**fpc1020 platform device**~~: not needed for now: power is always on,
+   reset/IRQ work from userspace via the GPIO chardev (gpiomon for finger-down).
 3. **Userspace**: run the Android HAL via libhybris (heavy), or reimplement the
    handful of `fpc_tee_*` commands natively from the REA decompile and wire it
    into fprintd (libfprint driver). Templates are TA-encrypted blobs stored by
