@@ -134,7 +134,9 @@ in
       set_ctl "HPHR Volume" 2
       set_ctl "RX_RX0 Digital Volume" 84
       set_ctl "RX_RX1 Digital Volume" 84
-      set_ctl "TX_DEC0 Volume" 84
+      # Mic: TX macro decoder gain +18 dB (84 = 0 dB): speech peaked at about
+      # -35 dBFS at 0 dB. ADC1 is PipeWire's source volume (CaptureMixerElem).
+      set_ctl "TX_DEC0 Volume" 102
       set_ctl "ADC1 Volume" 12
       set_ctl "ADC2 Volume" 12
     '';
