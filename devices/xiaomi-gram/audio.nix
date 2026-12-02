@@ -28,13 +28,29 @@ let
     # Voice call verb (q6voice, gram-nixos)
     chmod -R u+w $u/Xiaomi/miatoll
     cp ${./ucm/VoiceCall.conf} $u/Xiaomi/miatoll/VoiceCall.conf
-    cat >> $u/Xiaomi/miatoll/miatoll.conf <<EOF
+    # Only when the q6voice controls exist (voice DT nodes present): a verb
+    # whose controls are missing makes PipeWire drop UCM for the whole card.
+    cat >> $u/Xiaomi/miatoll/miatoll.conf <<'EOF'
 
-SectionUseCase."Voice Call" {
-	File "/Xiaomi/miatoll/VoiceCall.conf"
-	Comment "Phone call (q6voice)."
+If.q6voice {
+	Condition {
+		Type ControlExists
+		Control "name='TERT_MI2S_RX Voice Mixer VoiceMMode1'"
+	}
+	True {
+		SectionUseCase."Voice Call" {
+			File "/Xiaomi/miatoll/VoiceCall.conf"
+			Comment "Phone call (q6voice)."
+		}
+	}
 }
 EOF
+  '';
+
+  # Holds the buffer-less q6voice PCM started (see voice-pcm-hold.c).
+  voice-pcm-hold = pkgs.runCommandCC "voice-pcm-hold" { buildInputs = [ pkgs.alsa-lib ]; } ''
+    mkdir -p $out/bin
+    $CC -O2 -Wall -o $out/bin/voice-pcm-hold ${./voice-pcm-hold/voice-pcm-hold.c} -lasound
   '';
 in
 {
@@ -45,7 +61,8 @@ in
   # the kernel only starts the voice session while the VoiceMMode1 PCM is open
   # (postmarketOS' q6voiced does this for oFono; this is the ModemManager
   # equivalent). Event-driven on ModemManager's Call.StateChanged signal:
-  # ACTIVE (4) -> "Voice Call" UCM profile + hold the PCM open,
+  # DIALING/RINGING_OUT/RINGING_IN/ACTIVE (1-4) -> "Voice Call" UCM profile +
+  # hold the PCM open (the modem expects the voice path during call setup),
   # TERMINATED (7) -> close it, back to HiFi.
   systemd.services.gram-call-audio = {
     description = "Open the q6voice PCM during phone calls";
@@ -59,19 +76,18 @@ in
         done
       }
       as_user() { runuser -u divay -- env XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
-      PLAY=""; REC=""
+      HOLD=""
       start() {
-        [ -n "$PLAY" ] && return
+        [ -n "$HOLD" ] && return
         dev=$(voice_dev); [ -n "$dev" ] || { echo "no VoiceMMode1 PCM"; return; }
         as_user pactl set-card-profile alsa_card.platform-sound "Voice Call" || echo "profile switch failed"
-        aplay -q -D hw:0,$dev -f S16_LE -r 8000 -c 1 -t raw /dev/zero & PLAY=$!
-        arecord -q -D hw:0,$dev -f S16_LE -r 8000 -c 1 -t raw /dev/null & REC=$!
-        echo "call active: voice PCM hw:0,$dev open"
+        ${voice-pcm-hold}/bin/voice-pcm-hold hw:0,$dev & HOLD=$!
+        echo "call setup: holding voice PCM hw:0,$dev"
       }
       stop() {
-        [ -n "$PLAY" ] || return
-        kill $PLAY $REC 2>/dev/null; wait $PLAY $REC 2>/dev/null; PLAY=""; REC=""
-        as_user pactl set-card-profile alsa_card.platform-sound HiFi || true
+        [ -n "$HOLD" ] || return
+        kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null; HOLD=""
+        as_user pactl set-card-profile alsa_card.platform-sound "HiFi (Headphones, Mic1, Speaker)" || true
         echo "call ended: voice PCM closed"
       }
       trap 'stop; exit 0' TERM INT
@@ -80,7 +96,7 @@ in
           *Call.StateChanged*)
             new=$(printf '%s' "$line" | sed -nE 's/.*StateChanged \((-?[0-9]+), (-?[0-9]+),.*/\2/p')
             case "$new" in
-              4) start ;;
+              1|2|3|4) start ;;
               7) stop ;;
             esac ;;
         esac
@@ -187,6 +203,16 @@ in
           "audio.position" = [ "MONO" ];
         };
       };
+    }];
+  };
+
+  # The "Voice Call" UCM verb gets a much higher ACP priority (4400) than HiFi
+  # (843), so WirePlumber picked it at boot and media went nowhere. Pin HiFi;
+  # gram-call-audio switches to Voice Call only during calls.
+  services.pipewire.wireplumber.extraConfig."52-default-hifi" = {
+    "monitor.alsa.rules" = [{
+      matches = [ { "device.name" = "alsa_card.platform-sound"; } ];
+      actions.update-props."device.profile" = "HiFi (Headphones, Mic1, Speaker)";
     }];
   };
 

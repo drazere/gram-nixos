@@ -3,7 +3,7 @@
 { config, lib, pkgs, crossPkgs, ... }:
 
 let
-  mkUBoot = { debug ? false, ums ? false }: (crossPkgs.buildUBoot {
+  mkUBoot = { debug ? false, ums ? false, voice ? null }: (crossPkgs.buildUBoot {
     version = "2026.01-sm7125";
     src = crossPkgs.fetchFromGitHub {
       owner = "sm7125-mainline";
@@ -89,7 +89,10 @@ let
 		monitored-battery = <&battery>;
 	};
 };
-
+EOF
+    '' + lib.optionalString (voice != null) ''
+      # Call audio (q6voice). voice = "cvd-v2.3" | "legacy" (pre-2.3 protocol).
+      cat >> dts/upstream/src/arm64/qcom/sm7125-xiaomi-common.dtsi <<'EOF'
 /* Call audio (kernel q6voice patches): voice services on the ADSP APR bus
  * (MVM 0x9 holds the voice DAIs, CVS 0xa, CVP 0xb; numbers as in
  * dt-bindings/soc/qcom,apr.h) and a VoiceMMode1 front end (VOICEMMODE1 = 1,
@@ -102,8 +105,7 @@ let
 
 		q6voicedai: dais {
 			compatible = "qcom,q6voice-dais";
-			qcom,cvd-v2.3;
-			#sound-dai-cells = <1>;
+${lib.optionalString (voice == "cvd-v2.3") "\t\t\tqcom,cvd-v2.3;\n"}			#sound-dai-cells = <1>;
 		};
 	};
 
@@ -159,10 +161,15 @@ EOF
   u-boot = mkUBoot { };
   u-boot-debug = mkUBoot { debug = true; };
   u-boot-ums = mkUBoot { ums = true; };
+  # Call-audio test builds (flash with scripts/flash-uboot-live).
+  u-boot-voice-cvd23 = mkUBoot { voice = "cvd-v2.3"; };
+  u-boot-voice-legacy = mkUBoot { voice = "legacy"; };
 in
 {
   system.build.u-boot = u-boot;
   system.build.u-boot-bootimg = mkBootImg "u-boot-sm7125-bootimg" u-boot;
   system.build.u-boot-debug-bootimg = mkBootImg "u-boot-sm7125-debug-bootimg" u-boot-debug;
   system.build.u-boot-ums-bootimg = mkBootImg "u-boot-sm7125-ums-bootimg" u-boot-ums;
+  system.build.u-boot-voice-cvd23-bootimg = mkBootImg "u-boot-sm7125-voice-cvd23-bootimg" u-boot-voice-cvd23;
+  system.build.u-boot-voice-legacy-bootimg = mkBootImg "u-boot-sm7125-voice-legacy-bootimg" u-boot-voice-legacy;
 }

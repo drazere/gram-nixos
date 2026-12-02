@@ -50,6 +50,8 @@
         u-boot = cfg.system.build.u-boot-bootimg;
         u-boot-debug = cfg.system.build.u-boot-debug-bootimg;
         u-boot-ums = cfg.system.build.u-boot-ums-bootimg;
+        u-boot-voice-cvd23 = cfg.system.build.u-boot-voice-cvd23-bootimg;
+        u-boot-voice-legacy = cfg.system.build.u-boot-voice-legacy-bootimg;
         # cache partition: FAT32 ESP holding the EFI kernel (UKI)
         esp = cfg.mobile.outputs.uefi.boot-partition;
         # userdata partition: ext4 rootfs (NIXOS_SYSTEM)

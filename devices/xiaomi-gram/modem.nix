@@ -61,7 +61,12 @@
         $QMICLI_MODEM --uim-get-card-status >/dev/null 2>&1 && break
         sleep 2
       done
-      QMI_CARDS=$($QMICLI_MODEM --uim-get-card-status)
+      # The card can show up a few seconds after the modem answers.
+      for i in $(seq 1 15); do
+        QMI_CARDS=$($QMICLI_MODEM --uim-get-card-status)
+        printf "%s" "$QMI_CARDS" | grep -q "Card state: 'present'" && break
+        sleep 2
+      done
       if ! printf "%s" "$QMI_CARDS" | grep -Fq "Primary GW:   session doesn't exist"
       then
           $QMICLI_MODEM --uim-change-provisioning-session='activate=no,session-type=primary-gw-provisioning' > /dev/null
