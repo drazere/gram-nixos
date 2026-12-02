@@ -93,13 +93,17 @@ in
   # uses it; it's needed here for SMS/MMS. Don't add Matrix accounts to Chatty.
   nixpkgs.config.permittedInsecurePackages = [ "olm-3.2.16" ];
 
-  # Development: never suspend. A suspended phone drops off Wi-Fi/Tailscale,
-  # which kept breaking SSH and deploys. Screen blanking/locking still works.
-  # Revisit once suspend/resume (and wakeup on modem/USB) are tested.
-  systemd.targets.sleep.enable = false;
-  systemd.targets.suspend.enable = false;
+  # Suspend = s2idle (the only mode this kernel offers). Tested 2026-12-02:
+  # RTC and power button wake it, Tailscale is back ~1 s after resume; the
+  # sensor stack is detached around sleep (power-policy.nix). No hibernation
+  # (no swap/resume device).
   systemd.targets.hibernate.enable = false;
   systemd.targets.hybrid-sleep.enable = false;
+  systemd.sleep.settings.Sleep = {
+    AllowHibernation = "no";
+    AllowHybridSleep = "no";
+    AllowSuspendThenHibernate = "no";
+  };
 
   # Slimming (each of these pulled hundreds of MiB into the closure):
   services.orca.enable = false;                         # screen reader
