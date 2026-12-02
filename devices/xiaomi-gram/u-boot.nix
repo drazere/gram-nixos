@@ -89,6 +89,45 @@ let
 		monitored-battery = <&battery>;
 	};
 };
+
+/* Call audio (kernel q6voice patches): voice services on the ADSP APR bus
+ * (MVM 0x9 holds the voice DAIs, CVS 0xa, CVP 0xb; numbers as in
+ * dt-bindings/soc/qcom,apr.h) and a VoiceMMode1 front end (VOICEMMODE1 = 1,
+ * dt-bindings/sound/qcom,q6voice.h). Same layout as sdm670/sdm845. */
+&{/soc@0/remoteproc@62400000/glink-edge/apr} {
+	q6mvm: service@9 {
+		compatible = "qcom,q6mvm";
+		reg = <0x9>;
+		qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+		q6voicedai: dais {
+			compatible = "qcom,q6voice-dais";
+			qcom,cvd-v2.3;
+			#sound-dai-cells = <1>;
+		};
+	};
+
+	q6cvs: service@a {
+		compatible = "qcom,q6cvs";
+		reg = <0xa>;
+		qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+	};
+
+	q6cvp: service@b {
+		compatible = "qcom,q6cvp";
+		reg = <0xb>;
+		qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+	};
+};
+
+&sound {
+	voicemmode1-dai-link {
+		link-name = "VoiceMMode1";
+		cpu {
+			sound-dai = <&q6voicedai 1>;
+		};
+	};
+};
 EOF
     '' + lib.optionalString debug ''
       # Debug: console on USB CDC-ACM from the start, long autoboot delay, no auto-retry.

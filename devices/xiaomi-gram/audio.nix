@@ -25,11 +25,72 @@ let
           ${src}/ucm2/conf.d/sm8250/xiaomi-*.conf $u/conf.d/sm8250/
     cp ${src}/ucm2/codecs/wcd937x/HeadphoneEnableSeq.conf \
        ${src}/ucm2/codecs/wcd937x/HeadphoneDisableSeq.conf $u/codecs/wcd937x/
+    # Voice call verb (q6voice, gram-nixos)
+    chmod -R u+w $u/Xiaomi/miatoll
+    cp ${./ucm/VoiceCall.conf} $u/Xiaomi/miatoll/VoiceCall.conf
+    cat >> $u/Xiaomi/miatoll/miatoll.conf <<EOF
+
+SectionUseCase."Voice Call" {
+	File "/Xiaomi/miatoll/VoiceCall.conf"
+	Comment "Phone call (q6voice)."
+}
+EOF
   '';
 in
 {
   mobile.quirks.audio.alsa-ucm-meld = true;
   environment.systemPackages = [ miatoll-ucm ];
+
+  # Call audio (q6voice): the modem and the ADSP exchange voice directly, but
+  # the kernel only starts the voice session while the VoiceMMode1 PCM is open
+  # (postmarketOS' q6voiced does this for oFono; this is the ModemManager
+  # equivalent). Event-driven on ModemManager's Call.StateChanged signal:
+  # ACTIVE (4) -> "Voice Call" UCM profile + hold the PCM open,
+  # TERMINATED (7) -> close it, back to HiFi.
+  systemd.services.gram-call-audio = {
+    description = "Open the q6voice PCM during phone calls";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "ModemManager.service" "sound.target" ];
+    path = with pkgs; [ alsa-utils coreutils gnugrep gnused glib util-linux pulseaudio procps ];
+    script = ''
+      voice_dev() {
+        for f in /proc/asound/card0/pcm*p/info; do
+          grep -q "VoiceMMode1" "$f" && basename "$(dirname "$f")" | sed 's/pcm\([0-9]*\)p/\1/' && return
+        done
+      }
+      as_user() { runuser -u divay -- env XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
+      PLAY=""; REC=""
+      start() {
+        [ -n "$PLAY" ] && return
+        dev=$(voice_dev); [ -n "$dev" ] || { echo "no VoiceMMode1 PCM"; return; }
+        as_user pactl set-card-profile alsa_card.platform-sound "Voice Call" || echo "profile switch failed"
+        aplay -q -D hw:0,$dev -f S16_LE -r 8000 -c 1 -t raw /dev/zero & PLAY=$!
+        arecord -q -D hw:0,$dev -f S16_LE -r 8000 -c 1 -t raw /dev/null & REC=$!
+        echo "call active: voice PCM hw:0,$dev open"
+      }
+      stop() {
+        [ -n "$PLAY" ] || return
+        kill $PLAY $REC 2>/dev/null; wait $PLAY $REC 2>/dev/null; PLAY=""; REC=""
+        as_user pactl set-card-profile alsa_card.platform-sound HiFi || true
+        echo "call ended: voice PCM closed"
+      }
+      trap 'stop; exit 0' TERM INT
+      gdbus monitor --system --dest org.freedesktop.ModemManager1 | while read -r line; do
+        case "$line" in
+          *Call.StateChanged*)
+            new=$(printf '%s' "$line" | sed -nE 's/.*StateChanged \((-?[0-9]+), (-?[0-9]+),.*/\2/p')
+            case "$new" in
+              4) start ;;
+              7) stop ;;
+            esac ;;
+        esac
+      done
+    '';
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = 2;
+    };
+  };
 
   # The UCM BootSequence (amp gain, ASI1 channel select, codec gains) only runs
   # when ALSA initializes the card from UCM, which nothing does here: the
@@ -48,7 +109,7 @@ in
       set_ctl() { amixer -q -c0 cset "name=$1" "$2" || echo "failed: $1"; }
       # values from ucm2/Xiaomi/miatoll/miatoll.conf BootSequence
       set_ctl "ASI1 Sel" LeftRightDiv2
-      set_ctl "Digital Volume Control" 110
+      set_ctl "Digital Volume Control" 109  # 110 is outside the dB table (UCM note)
       # TAS2562 analog gain: chip default 16 (16.5 dB); +2 dB. Not maxed (28):
       # there is no speaker protection (Android's smart-amp algorithm on the
       # DSP) here.
