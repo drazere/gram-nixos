@@ -76,18 +76,23 @@ in
         done
       }
       as_user() { runuser -u divay -- env XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
+      # Profile names carry the device combination, e.g. "Voice Call (Earpiece, Mic1)".
+      profile() {
+        as_user pactl list cards | sed -n "s/^\t\t\($1[^:]*\): .*/\1/p" > /run/gram-call-profiles
+        grep -m1 "$2" /run/gram-call-profiles || head -n1 /run/gram-call-profiles
+      }
       HOLD=""
       start() {
         [ -n "$HOLD" ] && return
         dev=$(voice_dev); [ -n "$dev" ] || { echo "no VoiceMMode1 PCM"; return; }
-        as_user pactl set-card-profile alsa_card.platform-sound "Voice Call" || echo "profile switch failed"
+        as_user pactl set-card-profile alsa_card.platform-sound "$(profile "Voice Call" Earpiece)" || echo "profile switch failed"
         ${voice-pcm-hold}/bin/voice-pcm-hold hw:0,$dev & HOLD=$!
         echo "call setup: holding voice PCM hw:0,$dev"
       }
       stop() {
         [ -n "$HOLD" ] || return
         kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null; HOLD=""
-        as_user pactl set-card-profile alsa_card.platform-sound "HiFi (Headphones, Mic1, Speaker)" || true
+        as_user pactl set-card-profile alsa_card.platform-sound "$(profile HiFi Mic1)" || true
         echo "call ended: voice PCM closed"
       }
       trap 'stop; exit 0' TERM INT

@@ -1,0 +1,30 @@
+From: gram-nixos
+Subject: [PATCH] ASoC: qcom: sm8250: mono TX_CODEC_DMA_TX_3 backend
+
+The microphone path on miatoll is mono (ADC1 -> DEC0). With the fixed
+stereo backend the q6voice processor gets a silent second channel and the
+call uplink is silent. Use 1 channel for TX_CODEC_DMA_TX_3.
+
+---
+--- a/sound/soc/qcom/sm8250.c	2026-12-02 15:54:57.886460411 +0530
++++ b/sound/soc/qcom/sm8250.c	2026-12-02 15:54:57.891721494 +0530
+@@ -41,9 +41,18 @@
+ 	struct snd_interval *channels = hw_param_interval(params,
+ 					SNDRV_PCM_HW_PARAM_CHANNELS);
+ 	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 
+ 	rate->min = rate->max = 48000;
+-	channels->min = channels->max = 2;
++	/*
++	 * The microphone path is mono (one ADC on DEC0); a stereo backend
++	 * feeds the q6voice processor a silent second channel and the call
++	 * uplink stays silent. Normal (ASM) capture is mono anyway.
++	 */
++	if (cpu_dai->id == TX_CODEC_DMA_TX_3)
++		channels->min = channels->max = 1;
++	else
++		channels->min = channels->max = 2;
+ 	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
+ 
+ 	return 0;

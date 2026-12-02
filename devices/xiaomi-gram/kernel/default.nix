@@ -26,6 +26,8 @@ mobile-nixos.kernel-builder {
     ./patches/0002-power-supply-qcom-qg-ocv-table-soc.patch
     # Touchscreen: dead touch after screen-on (jiffies/ms bug, IRQ race), leaks.
     ./patches/0003-input-ft8756-fix-dead-touch-after-resume-and-leaks.patch
+    # Mono mic backend (q6voice call uplink).
+    ./patches/0004-asoc-sm8250-mono-tx-codec-dma.patch
   ]
   # Call audio: q6voice (CVS/CVP/MVM + voice DAI) from sdm670-mainline
   # sdm670-v6.14.5, plus LPASS codec DMA ports for this board.
