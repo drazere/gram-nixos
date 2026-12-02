@@ -42,7 +42,7 @@ let
 
       # PM6150 SMB5 charger (driver: qcom_smbx + SMB5 v4 + PM6150, kernel
       # patches/0001). Not in upstream DT. IRQs/ADC from downstream pm6150.dtsi:
-      # usbin-plugin = USBIN(0x13) #4, bat-ov = BATIF(0x12) #1,
+      # usbin-plugin = USBIN(0x13) #4, bat-ov = BATIF(0x12) #2 (SMB5 layout; #1 is all-chnl-conv-done, fires every ~1 s),
       # wdog-bark = MISC(0x16) #1, usbin-icl-change = USBIN(0x13) #7.
       # Charge limits come from &battery: 4.40 V (design max, not Xiaomi's
       # 4.48 V FFC) and a conservative 2.0 A fast-charge current.
@@ -77,7 +77,7 @@ let
 		reg = <0x1000>;
 
 		interrupts = <0x0 0x13 0x4 IRQ_TYPE_EDGE_BOTH>,
-			     <0x0 0x12 0x1 IRQ_TYPE_EDGE_BOTH>,
+			     <0x0 0x12 0x2 IRQ_TYPE_EDGE_BOTH>,
 			     <0x0 0x16 0x1 IRQ_TYPE_EDGE_RISING>,
 			     <0x0 0x13 0x7 IRQ_TYPE_EDGE_RISING>;
 		interrupt-names = "usb-plugin", "bat-ov", "wdog-bark", "usbin-icl-change";

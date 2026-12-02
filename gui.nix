@@ -74,15 +74,20 @@ in
     wants = [ "network-online.target" ];
     after = [ "network-online.target" ];
     path = [ pkgs.flatpak ];
+    # Only needed once. At boot Wi-Fi usually isn't up yet, so retry quietly
+    # for a few minutes instead of failing (and showing it on the boot log).
     script = ''
-      flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      flatpak remotes --system --columns=name | grep -qx flathub && exit 0
+      for i in $(seq 1 60); do
+        flatpak remote-add --system --if-not-exists flathub \
+          https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null && exit 0
+        sleep 5
+      done
+      echo "could not reach Flathub; will retry next boot"
     '';
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      # No network yet (e.g. Wi-Fi not set up): keep retrying.
-      Restart = "on-failure";
-      RestartSec = "60";
     };
   };
 
