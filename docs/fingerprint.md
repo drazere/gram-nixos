@@ -1,6 +1,6 @@
 # Fingerprint (side-mounted, FPC or Goodix) — status and plan
 
-Status: **not working**. Investigated 2026-12-02 with REA (rea-agents 7.0.0) +
+Status: **TA loads and answers (no sensor yet)**. Investigated 2026-12-02 with REA (rea-agents 7.0.0) +
 Ghidra 12.2 on the stock blobs read (read-only) from this phone.
 
 ## Where the blobs come from
@@ -38,9 +38,40 @@ reset and the finger-down IRQ (downstream `fpc1020_tee.c`): regulators
 `vdd_io`/`vdd_ana` 1.8 V, reset GPIO 91, IRQ GPIO 90, sysfs `irq`,
 `hw_reset`, `wakeup_enable`, `device_prepare`, ...
 
+## Working: loading and talking to the TA (2026-12-02)
+
+Kernel patch 0005 exports `qcom_scm_qseecom_call_raw()`; the out-of-tree module
+`devices/xiaomi-gram/qseecom-lite` (`/dev/qseecom-lite`) + `qseecom-cli` do the rest.
+The modem partition is automounted read-only at `/run/firmware_mnt`.
+
+```
+modprobe qseecom_lite
+qseecom-cli version          # 0x1400000 (QSEE 5.0); `version 15` -> whitelist 0x401000
+qseecom-cli load cmnlib lib  # 32-bit common lib (cmnlib64 is preloaded by UEFI)
+qseecom-cli load fpctzapp    # -> app_id (5 on first try)
+# fpc_tee_get_build_info: cmd 0xc, shm {u32 0xc, u32 1, ..., u32@0x14 = 0x400}
+qseecom-cli sendmod 5 00100000$(printf '0%.0s' $(seq 120)) 64 \
+    0c000000010000000000000000000000000000000004000000 0x418 4 wl
+```
+
+Findings:
+- **Image buffer must be 4 MiB aligned** (downstream `qseecom_ta_mem` has
+  `alignment = <0x400000>`). A 1 MiB-aligned CMA buffer gave SMC `-EINVAL`
+  (result 0xFFFFFFFF); 4 MiB-aligned loads `smplap64`, `cmnlib`, `fpctzapp`.
+- Preloaded by the bootloader: `keymaster64` (id 1), `qcom.tz.uefisecapp` (id 2).
+  Lookup by file name does not find our loaded apps (they register under
+  internal names); keep the app_id from the load.
+- SHM bridge is not supported by this TZ, so plain DMA buffers work.
+- fpc request = 0x40 bytes `{u32 shm_size (page aligned), u32 shm_phys, 0...}`,
+  response 0x40 bytes (`rsp[0]` < 0 = TA error); the command itself lives in
+  the shared buffer. Sent with SEND_DATA_WITH_WHITELIST (owner 48, cmd 6,
+  sglist `{BIT(31) | 4, shm_size}`).
+- `get_build_info` returned JSON: FPC debug build 2019-12-31,
+  ENGINEERING/SENSORTEST/NAVIGATION true.
+
 ## What's missing on mainline
 
-1. **TA loading in the kernel.** Mainline `qcom_scm`/`qcom_qseecom` only look up
+1. ~~**TA loading in the kernel.**~~ Done (above). Mainline `qcom_scm`/`qcom_qseecom` only look up
    and talk to apps TrustZone already loaded (uefisecapp). Starting `fpctzapp`
    needs `QSEOS_APP_START_COMMAND` / `TZ_OS_APP_START_ID` with the image in
    contiguous memory, and `send_modified_cmd` needs the shared buffer's

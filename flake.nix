@@ -61,6 +61,7 @@
         # The NixOS system (stage-2); scripts/deploy pushes this over SSH.
         toplevel = cfg.system.build.toplevel;
         qseecom-lite = cfg.system.build.qseecom-lite;
+        qseecom-cli = cfg.system.build.qseecom-cli;
 
         # rootfs as an Android sparse image (zero blocks dropped), zstd-compressed,
         # so the slow server->laptop copy only moves real data.

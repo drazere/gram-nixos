@@ -16,6 +16,7 @@ in
   boot.extraModulePackages = [ qseecom-lite ];
   environment.systemPackages = [ qseecom-cli ];
   system.build.qseecom-lite = qseecom-lite;
+  system.build.qseecom-cli = qseecom-cli;
 
   # TrustZone app images (cmnlib, fpctzapp, goodixfp, ...) live in modem/image.
   fileSystems."/run/firmware_mnt" = {
