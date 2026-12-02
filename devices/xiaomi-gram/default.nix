@@ -13,6 +13,7 @@
     ./modem.nix
     ./audio.nix
     ./sensors.nix
+    ./fingerprint.nix
   ];
 
   mobile.device.name = "xiaomi-gram";

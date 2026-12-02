@@ -47,6 +47,8 @@ mobile-nixos.kernel-builder {
     echo ":: Generating module dependency index"
     ${buildPackages.kmod}/bin/depmod -b $out -a 6.14.7
     test -s $out/lib/modules/6.14.7/modules.dep
+    # For out-of-tree modules (qseecom-lite).
+    cp -v $buildRoot/Module.symvers $out/
   '';
   # Uncompressed Image: required for the EFI stub / UKI.
   isCompressed = false;
