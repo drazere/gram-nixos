@@ -15,6 +15,10 @@ not charging from the linked charger and the current direction) instead of
 Unknown, and forward external_power_changed so userspace sees plug/unplug
 immediately (needs "power-supplies = <&charger>" on the qgauge node).
 
+Use the QG block's real current scale: PM6150 has the 10 A ADC (PERPH_SUBTYPE
+0x4, 305.176 uA/LSB); the driver assumed 152.588 uA/LSB, so all currents
+read half the real value.
+
 Report current_now/current_avg with the power_supply ABI sign (positive =
 charging); the QG ADC reads positive while discharging, which made UPower
 show "discharging" while charging.
@@ -32,7 +36,22 @@ show "discharging" while charging.
  #include <linux/init.h>
  #include <linux/kernel.h>
  #include <linux/module.h>
-@@ -35,6 +37,12 @@
+@@ -24,10 +26,14 @@
+ #define QG_SDAM_OCV_OFFSET		0x4c /* 4-byte 0x4c-0x4f */
+ #define QG_SDAM_LEARNED_CAPACITY_OFFSET	0x68 /* 2-byte 0x68-0x69 */
+ 
++#define QG_PERPH_SUBTYPE_REG		0x05
++#define QG_ADC_IBAT_5A			0x3
++
+ struct qcom_qg_chip {
+ 	struct device *dev;
+ 	struct regmap *regmap;
+ 	unsigned int base;
++	u32 ibat_lsb_nua;		/* current LSB in nano-amps, from QG subtype */
+ 
+ 	struct iio_channel *batt_therm_chan;
+ 
+@@ -35,6 +41,12 @@
  
  	struct power_supply *batt_psy;
  	struct power_supply_battery_info *batt_info;
@@ -45,7 +64,16 @@ show "discharging" while charging.
  };
  
  static int qcom_qg_get_current(struct qcom_qg_chip *chip, u8 offset, int *val)
-@@ -72,11 +80,8 @@
+@@ -50,7 +62,7 @@
+ 	}
+ 
+ 	temp = (s16)(readval[1] << 8 | readval[0]);
+-	*val = div_s64((s64)temp * 152588, 1000);
++	*val = div_s64((s64)temp * chip->ibat_lsb_nua, 1000);
+ 
+ 	return 0;
+ }
+@@ -72,11 +84,8 @@
  	return 0;
  }
  
@@ -59,7 +87,7 @@ show "discharging" while charging.
  {
  	int ret, voltage_now;
  	int voltage_min = chip->batt_info->voltage_min_design_uv;
-@@ -100,6 +105,116 @@
+@@ -100,6 +109,116 @@
  	return 0;
  }
  
@@ -176,7 +204,7 @@ show "discharging" while charging.
  static enum power_supply_property qcom_qg_props[] = {
  	POWER_SUPPLY_PROP_STATUS,
  	POWER_SUPPLY_PROP_TECHNOLOGY,
-@@ -125,7 +240,9 @@
+@@ -125,7 +244,9 @@
  
  	switch (psp) {
  	case POWER_SUPPLY_PROP_STATUS:
@@ -187,7 +215,7 @@ show "discharging" while charging.
  		break;
  	case POWER_SUPPLY_PROP_TECHNOLOGY:
  		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
-@@ -158,12 +275,18 @@
+@@ -158,12 +279,18 @@
  				QG_LAST_ADC_I_DATA0_REG, &val->intval);
  		if (ret)
  			return ret;
@@ -206,7 +234,7 @@ show "discharging" while charging.
  		break;
  	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
  		val->intval = chip->batt_info->charge_full_design_uah;
-@@ -200,6 +323,7 @@
+@@ -200,6 +327,7 @@
  	.properties = qcom_qg_props,
  	.num_properties = ARRAY_SIZE(qcom_qg_props),
  	.get_property = qcom_qg_get_property,
@@ -214,7 +242,14 @@ show "discharging" while charging.
  };
  
  static int qcom_qg_probe(struct platform_device *pdev)
-@@ -213,6 +337,7 @@
+@@ -207,12 +335,14 @@
+ 	struct qcom_qg_chip *chip;
+ 	struct power_supply_config psy_cfg = {};
+ 	int ret;
++	unsigned int subtype;
+ 
+ 	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
+ 	if (!chip)
  		return -ENOMEM;
  
  	chip->dev = &pdev->dev;
@@ -222,3 +257,20 @@ show "discharging" while charging.
  
  	/* Regmap */
  	chip->regmap = dev_get_regmap(chip->dev->parent, NULL);
+@@ -226,6 +356,16 @@
+ 		return dev_err_probe(chip->dev, ret,
+ 				     "Couldn't read base address\n");
+ 
++	/*
++	 * The ADC current scale depends on the QG block: 5 A (PERPH_SUBTYPE 0x3)
++	 * = 152.588 uA/LSB, 10 A (0x4, e.g. PM6150) = 305.176 uA/LSB. Same as
++	 * downstream qg_iraw_to_ua().
++	 */
++	ret = regmap_read(chip->regmap, chip->base + QG_PERPH_SUBTYPE_REG, &subtype);
++	if (ret)
++		return dev_err_probe(chip->dev, ret, "Couldn't read QG subtype\n");
++	chip->ibat_lsb_nua = subtype == QG_ADC_IBAT_5A ? 152588 : 305176;
++
+ 	/* ADC for thermal channel */
+ 	chip->batt_therm_chan = devm_iio_channel_get(chip->dev, "batt-therm");
+ 	if (IS_ERR(chip->batt_therm_chan))

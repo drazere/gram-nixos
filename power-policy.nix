@@ -121,4 +121,35 @@ in
       RestartSec = 5;
     };
   };
+
+  # Battery log every 5 min: /var/log/gram/battery-YYYYMMDD.csv
+  # (current_uA uses the power-supply sign: positive = charging).
+  systemd.services.gram-battlog = {
+    description = "Append one battery sample to /var/log/gram";
+    path = [ pkgs.coreutils ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      B=/sys/class/power_supply/qcom_qg; C=/sys/class/power_supply/pm6150-charger
+      mkdir -p /var/log/gram; F=/var/log/gram/battery-$(date +%Y%m%d).csv
+      [ -f $F ] || echo "time,uptime_s,capacity,voltage_uV,current_uA,status,charger_online,screen,cpus_online,cpu0_max_kHz,temp_dC" > $F
+      scr=$(cat /sys/class/drm/card0-DSI-1/dpms 2>/dev/null)
+      echo "$(date -Is),$(cut -d. -f1 /proc/uptime),$(cat $B/capacity),$(cat $B/voltage_now),$(cat $B/current_now),$(cat $B/status),$(cat $C/online),$scr,$(cat /sys/devices/system/cpu/online),$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq),$(cat $B/temp)" >> $F
+    '';
+  };
+  systemd.timers.gram-battlog = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnBootSec = "1min"; OnUnitActiveSec = "5min"; };
+  };
+
+  # s2idle freezes userspace, including hexagonrpcd, which hosts the ADSP
+  # sensor PD; the DSP then dies with "sns_sig_remote" and, after recovery,
+  # crashes again whenever hexagonrpcd reattaches (and the sound card doesn't
+  # re-probe). Detaching the sensor stack before sleep avoids all of it
+  # (verified 2026-12-02: no crash, sensors and audio fine after resume).
+  powerManagement.powerDownCommands = ''
+    ${pkgs.systemd}/bin/systemctl stop iio-sensor-proxy.service hexagonrpcd-adsp-sensorspd.service
+  '';
+  powerManagement.resumeCommands = ''
+    ${pkgs.systemd}/bin/systemctl start hexagonrpcd-adsp-sensorspd.service iio-sensor-proxy.service
+  '';
 }
