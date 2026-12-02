@@ -1,0 +1,73 @@
+From: gram-nixos
+Subject: [PATCH] firmware: qcom: scm: export a raw QSEECOM call
+
+Lets an out-of-tree QSEE app loader (fingerprint TA bring-up) issue the
+QSEOS app start / service image load calls mainline lacks, through the
+existing serialized QSEECOM call path (busy/interrupted/waitq handling).
+
+---
+diff -ru a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+--- a/drivers/firmware/qcom/qcom_scm.c	2026-12-02 17:55:02.273191428 +0530
++++ b/drivers/firmware/qcom/qcom_scm.c	2026-12-02 17:55:02.284982564 +0530
+@@ -1980,6 +1980,49 @@
+ }
+ EXPORT_SYMBOL_GPL(qcom_scm_qseecom_app_send);
+ 
++/**
++ * qcom_scm_qseecom_call_raw() - Issue an arbitrary QSEECOM SCM call.
++ * @owner:   TZ owner (e.g. 50 = QSEE OS, 48 = TZ apps).
++ * @svc:     service ID.
++ * @cmd:     command ID.
++ * @arginfo: QCOM_SCM_ARGS()-encoded argument types.
++ * @args:    up to MAX_QCOM_SCM_ARGS arguments (physical addresses for buffers).
++ * @nargs:   number of arguments.
++ * @res:     result words (result, response type, data).
++ *
++ * For out-of-tree QSEE app loaders (e.g. QSEOS app start / service image
++ * load), which mainline does not implement. Serialized with the other
++ * QSEECOM calls. Incomplete/listener results are returned, not handled.
++ *
++ * Return: zero if the SCM call itself succeeded; check @res[0].
++ */
++int qcom_scm_qseecom_call_raw(u32 owner, u32 svc, u32 cmd, u32 arginfo,
++			      const u64 *args, unsigned int nargs, u64 res[3])
++{
++	struct qcom_scm_desc desc = {};
++	struct qcom_scm_qseecom_resp resp = {};
++	int ret;
++
++	if (!__scm || nargs > MAX_QCOM_SCM_ARGS)
++		return -EINVAL;
++
++	desc.owner = owner;
++	desc.svc = svc;
++	desc.cmd = cmd;
++	desc.arginfo = arginfo;
++	memcpy(desc.args, args, nargs * sizeof(*args));
++
++	mutex_lock(&qcom_scm_qseecom_call_lock);
++	ret = __qcom_scm_qseecom_call(&desc, &resp);
++	mutex_unlock(&qcom_scm_qseecom_call_lock);
++
++	res[0] = resp.result;
++	res[1] = resp.resp_type;
++	res[2] = resp.data;
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_qseecom_call_raw);
++
+ /*
+  * We do not yet support re-entrant calls via the qseecom interface. To prevent
+  + any potential issues with this, only allow validated machines for now.
+diff -ru a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+--- a/include/linux/firmware/qcom/qcom_scm.h	2026-12-02 17:55:02.275382481 +0530
++++ b/include/linux/firmware/qcom/qcom_scm.h	2026-12-02 17:55:02.287219442 +0530
+@@ -159,6 +159,8 @@
+ int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
+ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 			      void *rsp, size_t rsp_size);
++int qcom_scm_qseecom_call_raw(u32 owner, u32 svc, u32 cmd, u32 arginfo,
++			      const u64 *args, unsigned int nargs, u64 res[3]);
+ 
+ #else /* CONFIG_QCOM_QSEECOM */
+ 
