@@ -148,3 +148,22 @@ Sequence (all through the 0x70 shared buffer, `{group, cmd, ...}`):
 
 Result: thumb enrolled (28 touches), matches in 0.3-2 s, other finger rejected.
 Next: long-running service (init once, ~0.3 s identify) + libfprint/fprintd.
+
+## fpc-fprintd: fprintd API + Phosh unlock (2026-12-02, working)
+
+`fpc-fprintd` (systemd service, devices/xiaomi-gram/fingerprint.nix) owns the
+sensor: loads fpctzapp once at start, keeps it loaded, sensor work in a worker
+thread (cancellable via an eventfd polled alongside the IRQ line).
+
+- Implements `net.reactivated.Fprint` (Manager + Device/0): Claim/Release,
+  List/Delete fingers, VerifyStart/Stop, EnrollStart/Stop, the Status signals.
+  fprintd's own CLI tools work as clients: `fprintd-enroll -f right-index-finger`,
+  `fprintd-verify`, `fprintd-list divay`, `fprintd-delete divay`.
+  (services.fprintd stays off; a D-Bus policy lets root own the name.)
+  sd-bus refuses fprintd's dashed property names (`num-enroll-stages`) in a
+  vtable, so Properties.Get/GetAll for them are answered by an object callback.
+- Phosh 0.54 has no fingerprint code (PAM only sees the PIN), but it unlocks on
+  logind's Session.Unlock. While a seat0 session has LockedHint, the daemon
+  waits for a finger; a match of that session's user calls Session.Unlock.
+  Verified: thumb on the sensor while locked -> unlocked, no PIN.
+- Finger names -> TA ids in /var/lib/fpc/fingers ("user finger id").
