@@ -9,6 +9,8 @@ let
   qseecom-cli = pkgs.runCommandCC "qseecom-cli" { } ''
     mkdir -p $out/bin
     $CC -O2 -Wall -Werror -I${./qseecom-lite} -o $out/bin/qseecom-cli ${./qseecom-lite/qseecom-cli.c}
+    # Native fpctzapp client (enrol / identify), replaces the Android HAL.
+    $CC -O2 -Wall -Werror -I${./qseecom-lite} -o $out/bin/fpc-tool ${./qseecom-lite/fpc-tool.c}
   '';
 in
 {

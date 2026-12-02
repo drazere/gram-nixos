@@ -96,6 +96,10 @@ let
     state=on; off_since=0
     while :; do
       gpu_policy
+      # Resume hook brought all cores back (see resumeCommands): restart the grace period.
+      if [ -e /run/gram-cpu-kick ]; then
+        rm -f /run/gram-cpu-kick; state=on; off_since=0
+      fi
       if screen_on; then
         off_since=0
         [ "$state" = on ] || { awake; state=on; }
@@ -149,7 +153,12 @@ in
   powerManagement.powerDownCommands = ''
     ${pkgs.systemd}/bin/systemctl stop iio-sensor-proxy.service hexagonrpcd-adsp-sensorspd.service
   '';
+  # Wake fast: the screen-off policy left one capped core; undo that first
+  # thing on resume instead of waiting for the 2 s poll to see the screen on.
   powerManagement.resumeCommands = ''
+    for c in /sys/devices/system/cpu/cpu[1-9]*/online; do echo 1 > $c 2>/dev/null; done
+    for p in /sys/devices/system/cpu/cpufreq/policy*; do cat $p/cpuinfo_max_freq > $p/scaling_max_freq; done
+    touch /run/gram-cpu-kick
     ${pkgs.systemd}/bin/systemctl start hexagonrpcd-adsp-sensorspd.service iio-sensor-proxy.service
   '';
 }

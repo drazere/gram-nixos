@@ -117,3 +117,34 @@ registered first), that is the hard blocker.
 Local tooling (not committed): `tools/rea` (verified npm tarball),
 `tools/rea-env.sh` (Ghidra 12.2 + JDK 25), decompile output in
 `reference/fingerprint/decomp-fpc`.
+
+## Working: native enrol + identify (2026-12-02)
+
+`fpc-tool` (devices/xiaomi-gram/qseecom-lite/fpc-tool.c) replaces the HAL's
+fpc_tee layer: `fpc-tool enrol`, `fpc-tool identify`, `fpc-tool info|list`.
+Template DB (TA-encrypted) at /var/lib/fpc/templates.db.
+
+Sequence (all through the 0x70 shared buffer, `{group, cmd, ...}`):
+- open: reset GPIO 91 low->high, `{10,0}` sensor init, `{10,5}` deep sleep,
+  `{11,0}` bio init
+- `{3,6,@8=0}` token validation off (engineering TA; no HAT/keymaster needed)
+- DB load: `{4,0xe,@0xc=1,@0x10=size}` open, `{4,0x11,@8=len,data@0xc}`
+  chunks (returns bytes left), `{4,0xf}` close; empty: `{11,7}`.
+  Store: `{4,6}` size, open with @0xc=0, `{4,0x10}` read chunks, close.
+- `{11,0x13}` load_instance_data, then `{11,10,@8=gid}` set_gid
+  (HAL fpc_set_active_group order; without instance data identify ~never matches)
+- finger down: `{10,3}` arm, wait GPIO 90 high; finger lost: `{10,2}` arm,
+  wait, `{10,1}` == 1 when lifted
+- capture `{10,4,@0x14=1}`: 0 ok, 1 retry, 3 finger lost, 7 low coverage
+- enrol: `{3,3,@8=0x45,token@0xc}` authorize (zero token ok), `{11,1}` begin,
+  per touch `{11,2}` (6 = progress, @8 = remaining; 0 = done), `{11,3}` end
+  (@8 = finger id), then store DB. ~26-28 touches.
+- identify: `{3,1,u64 challenge}`, capture, `{11,4}` (@8 id, @0xc coverage,
+  @0x10 quality), then ALWAYS `{11,5}` update_template (else next identify
+  fails with FPC_ERROR_STATE); @8 != 0 -> template learned, store DB.
+- Status: < 0 error, code = -(bits 20-25): -17 STATE, -10 PARAMETER,
+  -23 MAXIMUM_REACHED (bio contexts leak: bio_release sends nothing, so the
+  tool reloads the TA each run; a daemon should init once).
+
+Result: thumb enrolled (28 touches), matches in 0.3-2 s, other finger rejected.
+Next: long-running service (init once, ~0.3 s identify) + libfprint/fprintd.
