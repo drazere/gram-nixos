@@ -16,6 +16,7 @@
     ./fingerprint.nix
     ./battery.nix
     ./mac-address.nix
+    ./camera.nix
   ];
 
   mobile.device.name = "xiaomi-gram";

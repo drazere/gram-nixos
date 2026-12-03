@@ -102,7 +102,8 @@ in
 
   # WirePlumber's camera monitors keep the camss subdevices open, which
   # holds the camera ISP power domains (titan_top/ife_0) and the camera
-  # sensor/actuator rails on. No camera app here, so don't monitor cameras.
+  # sensor/actuator rails on. Don't monitor cameras here; on gram a separate
+  # camera-only instance runs only while Snapshot is open (devices/xiaomi-gram/camera.nix).
   services.pipewire.wireplumber.extraConfig."90-no-camera-monitor" = {
     "wireplumber.profiles" = {
       main = {
