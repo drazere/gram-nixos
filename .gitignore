@@ -23,3 +23,4 @@ tools/rea/
 tools/rea-env.sh
 tools/.ghidra-root
 tools/.jdk-root
+graphify-out/
