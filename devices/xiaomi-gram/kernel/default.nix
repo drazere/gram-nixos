@@ -34,6 +34,12 @@ mobile-nixos.kernel-builder {
     ./patches/0006-rpmsg-glink-smem-wakeup-events.patch
     # Fuel gauge: charge_now read/write (carried across reboots, battery.nix).
     ./patches/0007-power-supply-qcom-qg-writable-charge-now.patch
+    # Cameras: more sensor modes (register lists from the stock CamX sensor
+    # modules, tools/camx/sensormodule.py) and real per-mode pixel rates.
+    ./patches/0008-media-i2c-s5kgm2-4000x3000-mode-real-pixel-rate.patch
+    ./patches/0009-media-i2c-ov16a1q-4608x3456-mode.patch
+    # Sensor MCLK / CCI clocks need camss up (TITAN_TOP + NoC votes).
+    ./patches/0010-media-camss-runtime-pm-links-for-sensors-and-cci.patch
   ]
   # Call audio: q6voice (CVS/CVP/MVM + voice DAI) from sdm670-mainline
   # sdm670-v6.14.5, plus LPASS codec DMA ports for this board.

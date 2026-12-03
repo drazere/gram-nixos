@@ -1,0 +1,109 @@
+From: drazere
+Subject: [PATCH] media: camss: make sensors and their CCI runtime-PM consumers of camss
+
+Sensor MCLKs need TITAN_TOP powered and the CCI camnoc_axi clock needs the
+camera NoC votes, both of which only camss holds. A CCI transfer or sensor
+power-up while camss is idle failed with "status stuck at off" (wedging the
+CCI in runtime-PM error, or "Failed to enable xvclk"). Link them to camss
+when bound so its runtime resume runs first. Also stop cci_resume() from
+enabling the clocks of a runtime-suspended controller after system sleep.
+
+--- a/drivers/i2c/busses/i2c-qcom-cci.c
++++ b/drivers/i2c/busses/i2c-qcom-cci.c
+@@ -507,6 +507,15 @@
+ 
+ static int __maybe_unused cci_resume(struct device *dev)
+ {
++	/*
++	 * Mirror cci_suspend(): only an active controller had its clocks
++	 * turned off for system sleep. Re-enabling them for a runtime-
++	 * suspended one, while the camera block is down, fails with
++	 * "cam_cc_camnoc_axi_clk status stuck at 'off'".
++	 */
++	if (pm_runtime_suspended(dev))
++		return 0;
++
+ 	cci_resume_runtime(dev);
+ 	pm_runtime_mark_last_busy(dev);
+ 	pm_request_autosuspend(dev);
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -8,6 +8,7 @@
+  * Copyright (C) 2015-2018 Linaro Ltd.
+  */
+ #include <linux/clk.h>
++#include <linux/i2c.h>
+ #include <linux/interconnect.h>
+ #include <linux/media-bus-format.h>
+ #include <linux/media.h>
+@@ -2772,9 +2773,51 @@
+ 	csiphy->cfg.csi2 = &csd->interface.csi2;
+ 	subdev->host_priv = csiphy;
+ 
++	/*
++	 * Sensor MCLKs only run with TITAN_TOP powered, and the CCI's
++	 * camnoc_axi clock only ungates with camss' camera NoC votes in
++	 * place. Neither the sensor nor the CCI asks for those itself, so a
++	 * sensor power-up or CCI transfer (e.g. a VCM being opened) while
++	 * camss is idle fails with "status stuck at 'off'" and leaves the
++	 * CCI in runtime-PM error. Make both runtime-PM consumers of camss,
++	 * whose runtime resume powers TITAN_TOP and sets the NoC votes.
++	 */
++	csd->sensor_link = device_link_add(subdev->dev, camss->dev,
++					   DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME);
++	if (!csd->sensor_link)
++		dev_warn(camss->dev, "no runtime PM link for %s\n", subdev->name);
++
++	if (i2c_verify_client(subdev->dev)) {
++		struct device *cci = to_i2c_client(subdev->dev)->adapter->dev.parent;
++
++		if (cci) {
++			csd->cci_link = device_link_add(cci, camss->dev,
++							DL_FLAG_STATELESS |
++							DL_FLAG_PM_RUNTIME);
++			if (!csd->cci_link)
++				dev_warn(camss->dev, "no runtime PM link for %s\n",
++					 dev_name(cci));
++		}
++	}
++
+ 	return 0;
+ }
+ 
++static void camss_subdev_notifier_unbind(struct v4l2_async_notifier *async,
++					 struct v4l2_subdev *subdev,
++					 struct v4l2_async_connection *asd)
++{
++	struct camss_async_subdev *csd =
++		container_of(asd, struct camss_async_subdev, asd);
++
++	if (csd->cci_link)
++		device_link_del(csd->cci_link);
++	if (csd->sensor_link)
++		device_link_del(csd->sensor_link);
++	csd->cci_link = NULL;
++	csd->sensor_link = NULL;
++}
++
+ static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
+ {
+ 	struct camss *camss = container_of(async, struct camss, notifier);
+@@ -2821,6 +2864,7 @@
+ 
+ static const struct v4l2_async_notifier_operations camss_subdev_notifier_ops = {
+ 	.bound = camss_subdev_notifier_bound,
++	.unbind = camss_subdev_notifier_unbind,
+ 	.complete = camss_subdev_notifier_complete,
+ };
+ 
+--- a/drivers/media/platform/qcom/camss/camss.h
++++ b/drivers/media/platform/qcom/camss/camss.h
+@@ -135,6 +135,8 @@
+ struct camss_async_subdev {
+ 	struct v4l2_async_connection asd; /* must be first */
+ 	struct camss_camera_interface interface;
++	struct device_link *sensor_link;
++	struct device_link *cci_link;
+ };
+ 
+ struct camss_clock {

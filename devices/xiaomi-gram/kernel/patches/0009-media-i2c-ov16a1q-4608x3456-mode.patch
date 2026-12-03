@@ -1,0 +1,243 @@
+From: drazere
+Subject: [PATCH] media: i2c: ov16a1q: real per-mode link freq and pixel rate, 4608x3456 table
+
+Add the full-resolution table from the stock CamX sensor module (mode
+kept disabled: the CSIPHY garbles 1452.8 Mbps/lane for now) and make
+LINK_FREQ / PIXEL_RATE follow the selected mode (camss derives the CSIPHY
+settle time and the CSID clock from LINK_FREQ, which now carries the real
+per-mode values). Keep the active subdev state in sync with the mode.
+--- a/drivers/media/i2c/ov16a1q.c
++++ b/drivers/media/i2c/ov16a1q.c
+@@ -34,6 +34,9 @@
+ 	u32 hts;
+ 	u32 vts;
+ 	s64 link_freq;
++	u32 link_freq_index;
++	/* Pixel rate such that hts / pixel_rate is the real line time. */
++	u64 pixel_rate;
+ 	u32 lane_count;
+ 	u32 depth;
+ 	const struct ov16a1q_reg_list reg_list;
+@@ -692,13 +695,123 @@
+ 	{0x3509, 0x0000},
+ };
+ 
++/* 4608x3456 full resolution, from the stock CamX sensor module (resolution 0). */
++static const struct ov16a1q_reg ov16a1q_4608x3456_4lane_regs[] = {
++	{0x0305, 0x00c6},
++	{0x0307, 0x0000},
++	{0x4837, 0x000b},
++	{0x0329, 0x0001},
++	{0x0344, 0x0001},
++	{0x0345, 0x0077},
++	{0x034a, 0x0007},
++	{0x3608, 0x009b},
++	{0x360a, 0x0069},
++	{0x361a, 0x008b},
++	{0x361e, 0x0030},
++	{0x3639, 0x00a6},
++	{0x363a, 0x00aa},
++	{0x3642, 0x00a8},
++	{0x3654, 0x008a},
++	{0x3656, 0x000c},
++	{0x3663, 0x0000},
++	{0x370e, 0x0005},
++	{0x3712, 0x0009},
++	{0x3713, 0x0040},
++	{0x3714, 0x00e4},
++	{0x37d0, 0x0002},
++	{0x37d1, 0x0010},
++	{0x37db, 0x0008},
++	{0x3808, 0x0012},
++	{0x3809, 0x0000},
++	{0x380a, 0x000d},
++	{0x380b, 0x0080},
++	{0x380c, 0x0003},
++	{0x380d, 0x0052},
++	{0x380e, 0x000f},
++	{0x380f, 0x0050},
++	{0x3814, 0x0011},
++	{0x3815, 0x0011},
++	{0x3820, 0x0000},
++	{0x3821, 0x0006},
++	{0x3822, 0x0000},
++	{0x383c, 0x0034},
++	{0x383f, 0x0022},
++	{0x4015, 0x0004},
++	{0x4016, 0x001b},
++	{0x4017, 0x0004},
++	{0x4018, 0x000b},
++	{0x401b, 0x001f},
++	{0x401f, 0x0038},
++	{0x4500, 0x0020},
++	{0x4501, 0x006a},
++	{0x4502, 0x00b4},
++	{0x4e05, 0x0004},
++	{0x4e11, 0x0006},
++	{0x4e1d, 0x0030},
++	{0x4e26, 0x0039},
++	{0x4e29, 0x006d},
++	{0x5000, 0x0001},
++	{0x5001, 0x0040},
++	{0x5003, 0x0042},
++	{0x5820, 0x00c5},
++	{0x5854, 0x0000},
++	{0x5bd0, 0x0015},
++	{0x5c0e, 0x0011},
++	{0x5c11, 0x0000},
++	{0x5c16, 0x0002},
++	{0x5c17, 0x0001},
++	{0x5c1a, 0x0004},
++	{0x5c1b, 0x0003},
++	{0x5c21, 0x0010},
++	{0x5c22, 0x0010},
++	{0x5c23, 0x0004},
++	{0x5c24, 0x000c},
++	{0x5c25, 0x0004},
++	{0x5c26, 0x000c},
++	{0x5c27, 0x0004},
++	{0x5c28, 0x000c},
++	{0x5c29, 0x0004},
++	{0x5c2a, 0x000c},
++	{0x5c2b, 0x0001},
++	{0x5c2c, 0x0001},
++	{0x5d01, 0x000f},
++	{0x5d08, 0x0010},
++	{0x5d09, 0x0010},
++	{0x5d0a, 0x0004},
++	{0x5d0b, 0x000c},
++	{0x5d0c, 0x0004},
++	{0x5d0d, 0x000c},
++	{0x5d0e, 0x0004},
++	{0x5d0f, 0x000c},
++	{0x5d10, 0x0004},
++	{0x5d11, 0x000c},
++	{0x5d12, 0x0001},
++	{0x5d13, 0x0001},
++	{0x3500, 0x0000},
++	{0x3501, 0x000f},
++	{0x3502, 0x0048},
++	{0x3508, 0x0001},
++	{0x3509, 0x0000},
++};
++
++/*
++ * Real link frequencies (19.2 MHz / 0x0303 * 0x0304:0x0305 / 1.5 / 0x0307
++ * = 769.6 / 1452.8 Mbps per lane; matches the stock CamX pixel clocks).
++ * camss sizes the CSID clock from LINK_FREQ / 4: the old 180 MHz value
++ * would starve the full-resolution mode (150 MHz CSID clock < 181.6 MHz
++ * byte clock) and no frame ever arrived.
++ */
++static const s64 ov16a1q_link_freqs[] = { 384800000, 726400000 };
++
+ static struct ov16a1q_mode ov16a1q_modes[] = {
+ 	{
+ 		.width = 2304,
+ 		.height = 1728,
+ 		.hts = 2550,
+ 		.vts = 3920,
+-		.link_freq = 180000000,
++		.link_freq = 384800000,
++		.link_freq_index = 0,
++		.pixel_rate = 299880000,	/* 2550 * 3920 * 30 fps */
+ 		.lane_count = 4,
+ 		.depth = 10,
+ 		.reg_list = {
+@@ -707,6 +820,29 @@
+ 		},
+ 		.mbus_code = MEDIA_BUS_FMT_SBGGR10_1X10,
+ 	},
++#if 0
++	/*
++	 * Streams, but at 1452.8 Mbps per lane the CSIPHY receives corrupted
++	 * data (one garbled frame, then nothing). Needs CSIPHY work first;
++	 * libcamera would otherwise default to this mode.
++	 */
++	{
++		.width = 4608,
++		.height = 3456,
++		.hts = 5100,
++		.vts = 3920,
++		.link_freq = 726400000,
++		.link_freq_index = 1,
++		.pixel_rate = 599760000,	/* 5100 * 3920 * 30 fps */
++		.lane_count = 4,
++		.depth = 10,
++		.reg_list = {
++			.num_of_regs = ARRAY_SIZE(ov16a1q_4608x3456_4lane_regs),
++			.regs = ov16a1q_4608x3456_4lane_regs,
++		},
++		.mbus_code = MEDIA_BUS_FMT_SBGGR10_1X10,
++	},
++#endif
+ };
+ 
+ static const char * const ov16a1q_supply_names[] = {
+@@ -721,6 +857,7 @@
+ 	struct media_pad pad;
+ 	struct v4l2_ctrl_handler ctrl_handler;
+ 	struct v4l2_ctrl *pixel_rate;
++	struct v4l2_ctrl *link_freq;
+ 	struct v4l2_ctrl *hblank;
+ 	struct v4l2_ctrl *vblank;
+ 	struct v4l2_ctrl *exposure;
+@@ -881,12 +1018,17 @@
+ 	fmt->format.height = mode->height;
+ 	fmt->format.field = V4L2_FIELD_NONE;
+ 
+-	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
+-		*v4l2_subdev_state_get_format(state, 0) =  fmt->format;
+-	} else {
++	/*
++	 * get_fmt is v4l2_subdev_get_fmt, so the active state must follow
++	 * the mode too (only one mode used to exist, so this never showed).
++	 */
++	*v4l2_subdev_state_get_format(state, 0) = fmt->format;
++
++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE) {
+ 		ov16a1q->cur_mode = mode;
+-		pixel_rate = mode->link_freq * 2 * mode->lane_count / mode->depth;
++		pixel_rate = mode->pixel_rate;
+ 		__v4l2_ctrl_s_ctrl_int64(ov16a1q->pixel_rate, pixel_rate);
++		__v4l2_ctrl_s_ctrl(ov16a1q->link_freq, mode->link_freq_index);
+ 		/* Update limits and set FPS to default */
+ 		v_blank = mode->vts - mode->height;
+ 		__v4l2_ctrl_modify_range(ov16a1q->vblank, v_blank,
+@@ -1109,30 +1251,26 @@
+ 	struct i2c_client *client = v4l2_get_subdevdata(&ov16a1q->sd);
+ 	struct v4l2_ctrl_handler *handler = &ov16a1q->ctrl_handler;
+ 	struct v4l2_fwnode_device_properties props;
+-	struct v4l2_ctrl *ctrl;
+ 	struct ov16a1q_mode *mode = ov16a1q->cur_mode;
+ 	u64 pixel_rate;
+ 	u32 h_blank;
+ 	u32 v_blank;
+ 	u32 exposure_max;
+ 	int ret;
+-	static s64 link_freq[] = {
+-		0
+-	};
+-	link_freq[0] = mode->link_freq;
+ 
+ 	ret = v4l2_ctrl_handler_init(handler, 5);
+ 	if (ret)
+ 		return ret;
+ 
+-	ctrl = v4l2_ctrl_new_int_menu(handler, NULL, V4L2_CID_LINK_FREQ,
+-					  ARRAY_SIZE(link_freq) - 1, 0, link_freq);
+-	if (ctrl)
+-		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	ov16a1q->link_freq = v4l2_ctrl_new_int_menu(handler, NULL, V4L2_CID_LINK_FREQ,
++					  ARRAY_SIZE(ov16a1q_link_freqs) - 1,
++					  mode->link_freq_index, ov16a1q_link_freqs);
++	if (ov16a1q->link_freq)
++		ov16a1q->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+-	pixel_rate = mode->link_freq * 2 * mode->lane_count / mode->depth;
++	pixel_rate = mode->pixel_rate;
+ 	ov16a1q->pixel_rate = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_PIXEL_RATE,
+-			  0, pixel_rate, 1, pixel_rate);
++			  0, U32_MAX, 1, pixel_rate);
+ 
+ 	h_blank = mode->hts - mode->width;
+ 	ov16a1q->hblank = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_HBLANK,

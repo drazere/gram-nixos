@@ -13,8 +13,8 @@
 # the Snapshot launcher starts it, and it exits by itself once no Snapshot
 # process is left. No restart of the main instance, so no audio interruption.
 #
-# CCI quirk: see cameraSession. Proper fix = interconnects on the cci nodes
-# plus ICC voting in i2c-qcom-cci (needs a DT change, i.e. a U-Boot rebuild).
+# CCI/MCLK power: kernel patch 0010 makes the sensors and their CCI runtime-PM
+# consumers of camss (TITAN_TOP + camera NoC votes), so nothing needed here.
 { config, lib, pkgs, ... }:
 
 let
@@ -36,17 +36,6 @@ let
 
   cameraSession = pkgs.writeShellScript "gram-camera-session" ''
     ${snapshotRunning}
-    # Hold a camss video node open for the whole session. That makes camss
-    # vote its camera NoC interconnects; CCI has no such vote of its own, and
-    # when it runtime-resumes from cold (libcamera opening a VCM subdev at
-    # enumeration) cam_cc_camnoc_axi_clk is "stuck at 'off'", the resume fails
-    # and CCI0 (all rear cameras) stays in runtime-PM error until rebound.
-    for n in /sys/class/video4linux/video*; do
-      if [ "$(cat $n/name)" = msm_vfe0_video0 ]; then
-        exec 3< /dev/''${n##*/}
-        break
-      fi
-    done
     ${wireplumber}/bin/wireplumber -p gram-camera &
     wp=$!
     trap 'kill $wp 2>/dev/null; wait $wp' EXIT TERM INT
@@ -97,6 +86,19 @@ in
           monitor.libcamera = required
         }
       }
+
+      # libcamera only says front/back, so all three rear cameras would show
+      # up as "Built-in Back Camera". Name them.
+      monitor.libcamera.rules = [
+        { matches = [ { node.name = "~libcamera_input.*s5kgm2.*" } ]
+          actions = { update-props = { node.description = "Main camera (48 MP)", node.nick = "Main" } } }
+        { matches = [ { node.name = "~libcamera_input.*ov8856.*" } ]
+          actions = { update-props = { node.description = "Ultra-wide camera (8 MP)", node.nick = "Wide" } } }
+        { matches = [ { node.name = "~libcamera_input.*s5k5e9.*" } ]
+          actions = { update-props = { node.description = "Macro camera (5 MP)", node.nick = "Macro" } } }
+        { matches = [ { node.name = "~libcamera_input.*ov16a1q.*" } ]
+          actions = { update-props = { node.description = "Front camera (16 MP)", node.nick = "Front" } } }
+      ]
     '')
   ];
 

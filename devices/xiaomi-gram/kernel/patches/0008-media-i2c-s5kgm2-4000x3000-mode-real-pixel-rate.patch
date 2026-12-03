@@ -1,0 +1,228 @@
+From: drazere
+Subject: [PATCH] media: i2c: s5kgm2: 4000x3000 mode, real pixel rate
+
+Add the 2x2-binned 12 MP mode (register list from the stock CamX sensor
+module, which is also where the existing init and 2000x1500 lists come
+from) and report the real VT pixel rate per mode (19.2 MHz MCLK, PLL from
+0x300-0x306; 4 pixel pipes, 8 in the 4000x3000 mode): 2000x1500 runs at
+60 fps and 4000x3000 at 30 fps (both measured). Also keep the active
+subdev state in sync with the mode (get_fmt is v4l2_subdev_get_fmt).
+--- a/drivers/media/i2c/s5kgm2.c
++++ b/drivers/media/i2c/s5kgm2.c
+@@ -33,6 +33,8 @@
+ 	u32 hts;
+ 	u32 vts;
+ 	s64 link_freq;
++	/* VT pixel rate: 19.2 MHz / 0x304 * 0x306 / (0x300 * 0x302) * 4 pipes */
++	u64 pixel_rate;
+ 	u32 lane_count;
+ 	u32 depth;
+ 	const struct s5kgm2_reg_list reg_list;
+@@ -3084,6 +3086,145 @@
+ 	{0x6f12, 0x0fe7},
+ };
+ 
++/* 4000x3000 (2x2 binned), from the stock CamX sensor module (resolution 1). */
++static const struct s5kgm2_reg s5kgm2_4000x3000_4lane_regs[] = {
++	{0x6214, 0xf9f3},
++	{0x0344, 0x0000},
++	{0x0346, 0x0000},
++	{0x0348, 0x1f3f},
++	{0x034a, 0x176f},
++	{0x034c, 0x0fa0},
++	{0x034e, 0x0bb8},
++	{0x0340, 0x0c72},
++	{0x0342, 0x2700},
++	{0x0900, 0x0112},
++	{0x0380, 0x0001},
++	{0x0382, 0x0001},
++	{0x0384, 0x0002},
++	{0x0386, 0x0002},
++	{0x0400, 0x2010},
++	{0x0402, 0x1010},
++	{0x0404, 0x1000},
++	{0x0350, 0x0000},
++	{0x0352, 0x0000},
++	{0x0136, 0x1333},
++	{0x013e, 0x0001},
++	{0x0300, 0x0008},
++	{0x0302, 0x0001},
++	{0x0304, 0x0006},
++	{0x0306, 0x012c},
++	{0x0308, 0x0008},
++	{0x030a, 0x0001},
++	{0x030c, 0x0000},
++	{0x030e, 0x0003},
++	{0x0310, 0x005f},
++	{0x0312, 0x0000},
++	{0x6028, 0x2000},
++	{0x602a, 0x0e36},
++	{0x6f12, 0x000a},
++	{0x602a, 0x1250},
++	{0x6f12, 0x0002},
++	{0xf44a, 0x0007},
++	{0xf454, 0x0011},
++	{0x6028, 0x2000},
++	{0x602a, 0x10c0},
++	{0x6f12, 0xbfc0},
++	{0x6f12, 0xbfc1},
++	{0x602a, 0x3b24},
++	{0x6f12, 0x000e},
++	{0x9c02, 0x1fc0},
++	{0x9c04, 0x1fc7},
++	{0x6028, 0x2000},
++	{0x602a, 0x0e6e},
++	{0x6f12, 0xffff},
++	{0x602a, 0x3632},
++	{0x6f12, 0x0010},
++	{0x602a, 0x11b4},
++	{0x6f12, 0x0360},
++	{0x6028, 0x2000},
++	{0x602a, 0x0dd6},
++	{0x6f12, 0x0008},
++	{0x602a, 0x0ddc},
++	{0x6f12, 0x0000},
++	{0x602a, 0x1eac},
++	{0x6f12, 0x0096},
++	{0x6028, 0x2000},
++	{0x602a, 0x33b0},
++	{0x6f12, 0x0004},
++	{0x602a, 0x33b6},
++	{0x6f12, 0x0001},
++	{0x602a, 0x33fc},
++	{0x6f12, 0x0604},
++	{0x602a, 0x33fe},
++	{0x6f12, 0x0704},
++	{0x602a, 0x3462},
++	{0x6f12, 0x0501},
++	{0x602a, 0x347c},
++	{0x6f12, 0x0000},
++	{0x602a, 0x34a6},
++	{0x6f12, 0x5555},
++	{0x602a, 0x34e4},
++	{0x6f12, 0x0101},
++	{0x602a, 0x34f2},
++	{0x6f12, 0x0000},
++	{0x0d00, 0x0101},
++	{0x0d02, 0x0101},
++	{0x0114, 0x0301},
++	{0x6028, 0x2000},
++	{0x602a, 0x116e},
++	{0x6f12, 0x0001},
++	{0x602a, 0x1172},
++	{0x6f12, 0x0100},
++	{0x602a, 0x6c0e},
++	{0x6f12, 0x0210},
++	{0x602a, 0x2a10},
++	{0x6f12, 0x0100},
++	{0x602a, 0x2a80},
++	{0x6f12, 0x0100},
++	{0x602a, 0x6c0a},
++	{0x6f12, 0x0067},
++	{0x6f12, 0x00a8},
++	{0xb134, 0x0000},
++	{0x0bc8, 0x0101},
++	{0x6028, 0x2000},
++	{0x602a, 0x39aa},
++	{0x6f12, 0x0003},
++	{0x6f12, 0x0001},
++	{0x6f12, 0x0001},
++	{0x602a, 0x39ba},
++	{0x6f12, 0x0000},
++	{0x6f12, 0x0000},
++	{0x6f12, 0x0001},
++	{0x6f12, 0x0001},
++	{0x602a, 0x39c4},
++	{0x6f12, 0x0001},
++	{0x6028, 0x2000},
++	{0x602a, 0x0e26},
++	{0x6f12, 0x1250},
++	{0x6f12, 0x0ecc},
++	{0x602a, 0x1e7e},
++	{0x6f12, 0x0400},
++	{0x602a, 0x2450},
++	{0x6f12, 0x0000},
++	{0x602a, 0x25f8},
++	{0x6f12, 0x0000},
++	{0x602a, 0x34d8},
++	{0x6f12, 0x07c0},
++	{0x6f12, 0x07c0},
++	{0x6028, 0x2000},
++	{0x602a, 0x6a98},
++	{0x6f12, 0x0000},
++	{0x602a, 0x364e},
++	{0x6f12, 0xf44a},
++	{0x6f12, 0x0007},
++	{0x602a, 0x3676},
++	{0x6f12, 0x9c02},
++	{0x6f12, 0x1fc0},
++	{0x602a, 0x367a},
++	{0x6f12, 0x9c04},
++	{0x6f12, 0x1fc7},
++};
++
+ static struct s5kgm2_mode s5kgm2_modes[] = {
+ 	{
+ 		.width = 2000,
+@@ -3091,6 +3232,7 @@
+ 		.hts = 6368,
+ 		.vts = 1680,
+ 		.link_freq = 360000000,
++		.pixel_rate = 645120000,	/* 60 fps */
+ 		.lane_count = 4,
+ 		.depth = 10,
+ 		.reg_list = {
+@@ -3099,6 +3241,21 @@
+ 		},
+ 		.mbus_code = MEDIA_BUS_FMT_SGRBG10_1X10,
+ 	},
++	{
++		.width = 4000,
++		.height = 3000,
++		.hts = 9984,
++		.vts = 3186,
++		.link_freq = 360000000,
++		.pixel_rate = 960000000,	/* 30 fps (measured; 8 pipes in this mode) */
++		.lane_count = 4,
++		.depth = 10,
++		.reg_list = {
++			.num_of_regs = ARRAY_SIZE(s5kgm2_4000x3000_4lane_regs),
++			.regs = s5kgm2_4000x3000_4lane_regs,
++		},
++		.mbus_code = MEDIA_BUS_FMT_SGRBG10_1X10,
++	},
+ };
+ 
+ static const char * const s5kgm2_supply_names[] = {
+@@ -3273,11 +3430,15 @@
+ 	fmt->format.height = mode->height;
+ 	fmt->format.field = V4L2_FIELD_NONE;
+ 
+-	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
+-		*v4l2_subdev_state_get_format(state, 0) =  fmt->format;
+-	} else {
++	/*
++	 * get_fmt is v4l2_subdev_get_fmt, so the active state must follow
++	 * the mode too (only one mode used to exist, so this never showed).
++	 */
++	*v4l2_subdev_state_get_format(state, 0) = fmt->format;
++
++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE) {
+ 		s5kgm2->cur_mode = mode;
+-		pixel_rate = mode->link_freq * 2 * mode->lane_count / mode->depth;
++		pixel_rate = mode->pixel_rate;
+ 		__v4l2_ctrl_s_ctrl_int64(s5kgm2->pixel_rate, pixel_rate);
+ 		/* Update limits and set FPS to default */
+ 		v_blank = mode->vts - mode->height;
+@@ -3522,9 +3683,9 @@
+ 	if (ctrl)
+ 		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+-	pixel_rate = mode->link_freq * 2 * mode->lane_count / mode->depth;
++	pixel_rate = mode->pixel_rate;
+ 	s5kgm2->pixel_rate = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_PIXEL_RATE,
+-			  0, pixel_rate, 1, pixel_rate);
++			  0, U32_MAX, 1, pixel_rate);
+ 
+ 	h_blank = mode->hts - mode->width;
+ 	s5kgm2->hblank = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_HBLANK,
