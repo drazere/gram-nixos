@@ -1,11 +1,12 @@
 From: drazere
-Subject: [PATCH] media: i2c: s5kgm2: 4000x3000 mode, real pixel rate
+Subject: [PATCH] media: i2c: s5kgm2: real pixel rate, 4000x3000 table (disabled)
 
-Add the 2x2-binned 12 MP mode (register list from the stock CamX sensor
+Add the 2x2-binned 12 MP table (register list from the stock CamX sensor
 module, which is also where the existing init and 2000x1500 lists come
 from) and report the real VT pixel rate per mode (19.2 MHz MCLK, PLL from
 0x300-0x306; 4 pixel pipes, 8 in the 4000x3000 mode): 2000x1500 runs at
-60 fps and 4000x3000 at 30 fps (both measured). Also keep the active
+60 fps (measured). The 4000x3000 mode is kept disabled: its frames come
+out corrupted from a column onwards. Also keep the active
 subdev state in sync with the mode (get_fmt is v4l2_subdev_get_fmt).
 --- a/drivers/media/i2c/s5kgm2.c
 +++ b/drivers/media/i2c/s5kgm2.c
@@ -172,10 +173,17 @@ subdev state in sync with the mode (get_fmt is v4l2_subdev_get_fmt).
  		.lane_count = 4,
  		.depth = 10,
  		.reg_list = {
-@@ -3099,6 +3241,21 @@
+@@ -3099,6 +3241,29 @@
  		},
  		.mbus_code = MEDIA_BUS_FMT_SGRBG10_1X10,
  	},
++#if 0
++	/*
++	 * Streams at 30 fps, but each frame is corrupted from a (per-frame)
++	 * column onwards: the RAW10 data slips a byte. PDAF tail output
++	 * (0x0d00/0x0d02) is not the cause. Disabled until the receive path
++	 * is understood; libcamera would otherwise default to it.
++	 */
 +	{
 +		.width = 4000,
 +		.height = 3000,
@@ -191,10 +199,11 @@ subdev state in sync with the mode (get_fmt is v4l2_subdev_get_fmt).
 +		},
 +		.mbus_code = MEDIA_BUS_FMT_SGRBG10_1X10,
 +	},
++#endif
  };
  
  static const char * const s5kgm2_supply_names[] = {
-@@ -3273,11 +3430,15 @@
+@@ -3273,11 +3438,15 @@
  	fmt->format.height = mode->height;
  	fmt->format.field = V4L2_FIELD_NONE;
  
@@ -214,7 +223,7 @@ subdev state in sync with the mode (get_fmt is v4l2_subdev_get_fmt).
  		__v4l2_ctrl_s_ctrl_int64(s5kgm2->pixel_rate, pixel_rate);
  		/* Update limits and set FPS to default */
  		v_blank = mode->vts - mode->height;
-@@ -3522,9 +3683,9 @@
+@@ -3522,9 +3691,9 @@
  	if (ctrl)
  		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
  

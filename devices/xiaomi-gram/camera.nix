@@ -21,6 +21,17 @@ let
   wireplumber = config.services.pipewire.wireplumber.package;
   pipewire = config.services.pipewire.package;
 
+  # libcamera with contrast-detect AF in the software ISP (main and macro
+  # cameras have VCMs; stock libcamera never moves them). Only the camera
+  # WirePlumber instance loads it, via LD_LIBRARY_PATH: PipeWire's libcamera
+  # SPA plugin finds libcamera through RUNPATH, so nothing that depends on
+  # libcamera/PipeWire has to be rebuilt.
+  libcameraAf = pkgs.libcamera.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      ./libcamera/0001-softisp-contrast-detect-auto-focus.patch
+    ];
+  });
+
   # True while any Snapshot process of this user is alive (match on the
   # executable's store path; the wrapped binary's comm name is truncated).
   snapshotRunning = ''
@@ -106,8 +117,11 @@ in
     description = "Camera-only WirePlumber instance (while a camera app runs)";
     after = [ "pipewire.service" "wireplumber.service" ];
     bindsTo = [ "pipewire.service" ];
-    # Same config search path (XDG_DATA_DIRS) as the main instance.
-    inherit (config.systemd.user.services.wireplumber) environment;
+    # Same config search path (XDG_DATA_DIRS) as the main instance, plus
+    # the AF-enabled libcamera.
+    environment = config.systemd.user.services.wireplumber.environment // {
+      LD_LIBRARY_PATH = "${libcameraAf}/lib";
+    };
     serviceConfig = {
       Type = "simple";
       ExecStart = cameraSession;
@@ -116,4 +130,7 @@ in
   };
 
   environment.systemPackages = [ snapshot ];
+
+  # For debugging on the phone: nix build of the patched cam tool.
+  system.extraDependencies = [ libcameraAf ];
 }
