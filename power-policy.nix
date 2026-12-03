@@ -85,10 +85,18 @@ let
     }
 
     # GPU (Adreno 618, devfreq simple_ondemand, 180-750 MHz): it runtime-
-    # suspends (powers off) when idle, so screen-off needs nothing. With the
-    # screen on, simple_ondemand jumps to 750 MHz readily; cap it on battery.
+    # suspends (powers off) when idle, so screen-off needs nothing. msm's
+    # simple_ondemand (upthreshold 50) jumps straight to max_freq whenever a
+    # 50 ms window is >50 % busy, so max_freq is what heavy loads run at.
+    # Measured 2026-12-03 (glmark2, whole-phone power, screen on):
+    #   60 fps UI-like load: stays at 180 MHz (idle clamp), ~0.95 W whatever the cap
+    #   full load  267: 1.28 W 377 fps | 355: 1.42 W 444 | 430: 1.44 W 465
+    #              565: 1.78 W 519     | 650: 1.97 W 603 | 750: 1.96 W 646
+    # OPP voltage levels: 430 = SVS_L1, 565 = NOM (same bus vote as 430),
+    # 650/750 = NOM_L1 (650 is never worth it). 430 gives 90 % of 565's
+    # throughput for 0.34 W less, so cap there on battery; 750 on the charger.
     GPU=$(ls -d /sys/class/devfreq/*.gpu 2>/dev/null | head -1)
-    GPU_BATT_MAX=565000000
+    GPU_BATT_MAX=430000000
     gpu_state=""
     gpu_policy() {
       [ -n "$GPU" ] || return 0
